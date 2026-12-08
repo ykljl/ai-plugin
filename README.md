@@ -7,7 +7,7 @@ MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 ## 安装独立 Windows 程序
 
 1. 在 [Releases](https://github.com/ykljl/memoryhub/releases/latest) 下载 Windows x64 ZIP。
-2. 将整个 ZIP 解压到准备长期保留的文件夹，打开其中的 `MemoryHub.exe`。发行包已包含 Python 运行时及依赖。
+2. 将整个 ZIP 解压到准备长期保留的文件夹，打开其中的 `MemoryHub.exe`。发行包含 Python 运行时和前端资源。Windows 使用已安装的 Edge WebView2 Runtime 承载新版面板。
 3. 选择共享文件夹。程序检测已有记录，再询问是否导入本机聊天并开始同步。需要登录 Windows 后自动同步时，在界面中启用登录启动。
 4. 打开所选文件夹中的 `AI-ALL.txt`。其他 AI 只需读取或上传这一份文件。网页端上传的是当时的版本，读取新增消息时需要重新上传。
 
@@ -19,11 +19,11 @@ MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 主窗口列出内置和已接入的平台。「已聚合」表示共享目录已保存该平台的聊天。记忆同步状态分为「未同步」「实时同步中」「已停止同步」三种。后台正在读取的平台显示实时同步，先前保存的聊天在同步停止后仍可打开。仅用 MCP 读取记忆的客户端需另接入聊天写入，才会产生该平台的归档。
 
-双击「账号」单元格即可填写名称，按 Enter 保存，按 Esc 取消。多个账号以逗号分隔。连接器提供账号时，程序会自动显示。您手动填写的平台账号名称优先显示，会话原有的账号归属保持原样。账号字段保留在共享文件夹的 `.ai-plugin` 内。
+点击「账号」格里的铅笔入口即可填写名称。按 Enter 或点击格外会保存并结束编辑，按 Esc 取消。多个账号以逗号分隔。连接器提供账号时，程序会自动显示。您手动填写的平台账号名称优先显示，会话原有的账号归属保持原样。账号字段保留在共享文件夹的 `.ai-plugin` 内。
 
-双击「平台」打开详情。左侧按每个项目的已归档消息总数排行。选择项目后，右侧可以按模型和年月筛选会话，并按最近消息时间、消息数或模型排列。选择会话会打开聊天正文。会话使用过多个已识别模型时，可通过任一模型找到它。项目或模型信息由原始日志提供，缺少时显示「未识别项目」或「未识别模型」。
+点击平台名称打开详情。左侧按每个项目的已归档消息总数排行。选择项目后，右侧可以按模型和年月筛选会话，并按最近消息时间、消息数或模型排列。选择会话会打开聊天正文。会话使用过多个已识别模型时，可通过任一模型找到它。项目或模型信息由原始日志提供，缺少时显示「未识别项目」或「未识别模型」。
 
-现有 SQLite 归档和仅有 `AI-ALL.txt` 的目录都可以打开详情。新版后台运行后，会补录仍可从源日志读取的项目和模型。项目与模型索引保存在本地 SQLite 中。
+现有 SQLite 归档和仅有 `AI-ALL.txt` 的目录都可以打开详情。选择已有目录后，可点击「更新归档索引」补录项目和模型。此按钮只扫描可读的本机来源并更新已归档会话的索引，聊天正文保持原样。同步进行时后台会更新索引。Antigravity 项目来自会话摘要中的工作区，模型来自日志中的模型步骤。
 
 ## 备份与恢复个人风格
 
@@ -35,11 +35,11 @@ MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 ## 在 AI 软件中接入共享记忆
 
-先打开 v0.8.0 或更新版 `MemoryHub.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
+先打开 v0.9.0 或更新版 `MemoryHub.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
 
 ### Codex 桌面客户端
 
-1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/memoryhub`，「Git 引用」填 `v0.8.0`，「稀疏路径」留空。
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/memoryhub`，「Git 引用」填 `v0.9.0`，「稀疏路径」留空。
 2. 安装或更新 **MemoryHub 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 3. 也可以开启插件安装后的设置引导，或在聊天中输入「打开共享文件夹设置」。在本机窗口确认后，再使用「在共享记忆里查我之前关于某个项目的记录」查询历史。
 
@@ -48,7 +48,7 @@ Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://l
 如果已经把 `ai-plugin` 市场固定到旧版，先移除原市场来源，再用新仓库地址添加。原市场和插件的内部标识仍是 `ai-plugin`，因此下方的安装标识与之前相同。
 
 ```powershell
-codex plugin marketplace add ykljl/memoryhub --ref v0.8.0
+codex plugin marketplace add ykljl/memoryhub --ref v0.9.0
 codex plugin add ai-plugin@ai-plugin
 ```
 
@@ -165,11 +165,17 @@ dist/
 
 ## 学习与验证
 
+新版界面采用 Edge WebView2、HTML/CSS/JavaScript 和本地 Python 桥接。前端资源随发行包解压，应用窗口无需启动 HTTP 服务。页面将聊天内容作为文本渲染。没有 WebView2 时可使用兼容窗口。
+
+从源码运行新版桌面面板，可先在 PowerShell 执行 `.\\packaging\\build-windows.ps1 -PrepareOnly`，按锁定版本在 `.build/venv` 安装所有依赖，再执行 `.\\.build\\venv\\Scripts\\python.exe -B desktop_entry.py`。
+
 | 模块 | 作用 |
 | --- | --- |
 | `ai_plugin/desktop.py` | 选择归档文件夹，控制启动和停止，配置当前用户登录启动。 |
 | `ai_plugin/source_inventory.py` | 读取数据库中各平台的会话数量，保留账号标注的来源。 |
 | `ai_plugin/conversation_browser.py` | 用只读查询提供项目、会话索引和聊天正文。 |
+| `ai_plugin/antigravity_index.py` | 只读会话摘要并按会话编号还原工作区和标题。 |
+| `ai_plugin/web_panel.py` 与 `ai_plugin/web/` | 连接 WebView2 面板与 Python 本地方法，处理账号编辑和会话浏览。 |
 | `ai_plugin/browser_window.py` | 显示项目消息数排行、模型与时间筛选和会话内容。 |
 | `ai_plugin/app.py` | 注册兼容来源，控制增量扫描和本机状态。 |
 | `ai_plugin/source.py`、`ai_plugin/codex_source.py` | 读取 Antigravity 和 Codex 的文本记录。 |

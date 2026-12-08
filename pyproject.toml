@@ -4,11 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "memoryhub"
-version = "0.8.0"
+version = "0.9.0"
 description = "Windows 本地 AI 聊天同步与单文件归档"
 readme = "README.md"
 requires-python = "==3.13.17"
 dependencies = ["zstandard==0.26.0"]
+
+[project.optional-dependencies]
+desktop = ["pywebview==6.2.1; sys_platform == 'win32'"]
+
+[tool.setuptools.package-data]
+ai_plugin = ["web/*.html", "web/*.css", "web/*.js"]
 
 [project.scripts]
 memoryhub = "ai_plugin.__main__:main"

@@ -44,6 +44,15 @@ def collect(bundle: Path) -> None:
         "Tk-license.terms": bundle / "_internal" / "_tk_data" / "license.terms",
         f"zstd-{zstd_version}-LICENSE": upstream / f"zstd-{zstd_version}-LICENSE",
     }
+    web_packages = ("pywebview", "pythonnet", "clr-loader", "cffi", "pycparser", "bottle", "typing-extensions")
+    for package in web_packages:
+        copies[f"{package}-LICENSE.txt"] = _distribution_notice(package, "LICENSE")
+    for notice in (
+        "proxy-tools-0.1.0-LICENSE.txt",
+        "webview2-1.0.3856.49-LICENSE.txt",
+        "webview2-1.0.3856.49-NOTICE.txt",
+    ):
+        copies[notice] = upstream / notice
     for name, origin in copies.items():
         copyfile(origin, bundle_notices / name)
 
@@ -64,6 +73,13 @@ def collect(bundle: Path) -> None:
         f"  https://github.com/facebook/zstd/blob/v{zstd_version}/LICENSE\n"
         f"SQLite {sqlite3.sqlite_version}: public domain.\n"
         "  https://sqlite.org/copyright.html\n"
+    )
+    summary += "".join(f"{package} {distribution(package).version}: {package}-LICENSE.txt\n" for package in web_packages)
+    summary += (
+        "proxy-tools 0.1.0: proxy-tools-0.1.0-LICENSE.txt\n"
+        "  https://github.com/jtushman/proxy_tools/blob/master/LICENSE.txt\n"
+        "Microsoft Edge WebView2 SDK 1.0.3856.49: see the bundled LICENSE and NOTICE.\n"
+        "  https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3856.49\n"
     )
     (bundle_notices / "README.txt").write_text(summary, encoding="utf-8")
 

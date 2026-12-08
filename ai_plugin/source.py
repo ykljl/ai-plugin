@@ -1,6 +1,6 @@
 """以只读方式读取 Google Antigravity 已经写入磁盘的聊天。"""
 
-from dataclasses import dataclass  # 标准库装饰器，为会话和文件快照生成初始化方法。
+from dataclasses import dataclass, replace  # 标准库装饰器，为会话和文件快照生成初始化方法。
 from datetime import datetime  # 标准库日期类型，用于比较带时区的消息时间。
 import json  # 标准库 JSON 模块，用于逐行解析 Antigravity 的记录。
 from pathlib import Path  # 标准库路径类型，用于组合和检查 Windows 路径。
@@ -8,6 +8,8 @@ import os  # 标准库操作系统模块，用于核对已打开文件的身份�
 import stat  # 标准库文件属性模块，用于识别普通文件、目录和重解析点。
 from unicodedata import category  # 标准库字符分类，用于拒绝账号名称中的控制字符。
 from uuid import UUID  # 标准库 UUID 类型，用于识别 Antigravity 会话目录和文件。
+
+from .antigravity_index import read_antigravity_details  # 项目摘要读取器，按会话 ID 获取工作区和原标题。
 
 
 _CHAT_ROLES = {"USER_INPUT": "user", "PLANNER_RESPONSE": "assistant"}
@@ -23,6 +25,8 @@ class Transcript:
     source_file: str
     account: str | None = None  # 来源明确提供账号时才填写，旧会话保持未知。
     project: str = ""  # 稳定的项目名或路径，缺失时由浏览器显示为未识别。
+    title: str = ""  # 源应用提供的原标题，空值时使用第一条用户消息。
+    models: tuple[str, ...] = ()  # 记录工具调用等没有可见文本的模型步骤。
 
 
 
@@ -134,6 +138,7 @@ class SourceReader:
         """接收 Antigravity 根目录，例如用户目录下的 `.gemini/antigravity`。"""
         self.root = root.expanduser()
         self._cache: dict[Path, _Snapshot] = {}
+        self._enriched: dict[str, tuple[Transcript, str, str, Transcript]] = {}
 
     def scan(self) -> tuple[dict[str, Transcript], list[str], list[str]]:
         """返回可导出的会话、缺少聊天记录的数据库编号、需要重试的会话编号。"""
@@ -148,6 +153,9 @@ class SourceReader:
         except OSError:
             return transcripts, [], sorted(known_ids)
 
+        # 摘要数据库可在聊天日志不变时更新项目或标题，两类元数据独立扫描。
+        details = read_antigravity_details(self.root)
+        enriched = {}
         current_paths: set[Path] = set()
         seen: set[str] = set()
         for directory in sorted(directories):
@@ -197,13 +205,24 @@ class SourceReader:
                     elif _has_more_progress(previous, current):
                         current = None
             if current is not None:
-                transcripts[identifier] = current.transcript
+                raw = current.transcript
+                workspace, title = details.get(identifier, ("", ""))
+                workspace = metadata_label(workspace) or raw.project
+                title = metadata_label(title, 120)
+                cached = self._enriched.get(identifier)
+                if cached and cached[0] is raw and cached[1:3] == (workspace, title):
+                    entry = cached
+                else:
+                    entry = (raw, workspace, title, replace(raw, project=workspace, title=title))
+                enriched[identifier] = entry
+                transcripts[identifier] = entry[3]
             elif not unstable_paths and identifier in known_ids:
                 missing.add(identifier)
 
         # 数据库可能先于 JSONL 文件出现；列出这类会话以区分同步覆盖率。
         missing.update(known_ids - seen)
         self._cache = {path: entry for path, entry in self._cache.items() if path in current_paths}
+        self._enriched = enriched
         return transcripts, sorted(missing), sorted(pending)
 
     def _database_ids(self) -> set[str]:
@@ -249,6 +268,7 @@ class SourceReader:
         last_message_time = None
         found_record = False
         project = ""
+        models: set[str] = set()
 
         # 以二进制模式迭代行，可以判断最后一行的换行符是否已经写完。
         with path.open("rb") as handle:
@@ -278,6 +298,9 @@ class SourceReader:
                     last_step = max(last_step, step_index)
 
                 kind = record.get("type")
+                model = metadata_label(record.get("model"), 100)
+                if kind in ("PLANNER_RESPONSE", "MODEL") and model:
+                    models.add(model)
                 role = _CHAT_ROLES.get(kind) if isinstance(kind, str) else None
                 text = record.get("content")
                 if role is None or not isinstance(text, str):
@@ -290,7 +313,7 @@ class SourceReader:
                 raw_created_at = record.get("created_at")
                 created_at = raw_created_at if isinstance(raw_created_at, str) else None
                 message = {"role": role, "text": text, "created_at": created_at, "step_index": step_index}
-                if role == "assistant" and (model := metadata_label(record.get("model"), 100)):
+                if role == "assistant" and model:
                     message["model"] = model
                 truncated_fields = record.get("truncated_fields")
                 if isinstance(truncated_fields, list) and "content" in truncated_fields:
@@ -312,7 +335,8 @@ class SourceReader:
         if _is_reparse_point(latest_attributes) or _fingerprint(latest_attributes) != fingerprint:
             raise _IncompleteFile
         snapshot = _Snapshot(
-            fingerprint, Transcript(messages, path.name, project=project), last_step, last_message_step, last_message_time
+            fingerprint, Transcript(messages, path.name, project=project, models=tuple(sorted(models))),
+            last_step, last_message_step, last_message_time
         )
         self._cache[path] = snapshot
         return snapshot

@@ -10,6 +10,7 @@ dist/
 build/
 *.spec
 .ai-plugin/
+.memoryhub-webview/
 AI-ALL.txt
 AI-STYLE.md
 *.sqlite3*

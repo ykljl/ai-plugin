@@ -1,0 +1,364 @@
+// 前端只负责窗口交互与显示。所有文件路径、归档写入与同步进程都由 Python 校验。
+const byId = id => document.getElementById(id);
+const view = {
+  snapshot: null, signature: "", busy: false, editing: null, platform: null,
+  project: null, sessions: [], session: null, offset: 0, request: 0, browseRequest: 0,
+};
+let toastTimer;
+let setupRequested = false;
+const unknownModel = "未识别模型";
+const unknownMonth = "时间未知";
+
+// 动态内容使用文本节点，归档消息、路径、账号和标题都不会被解释成 HTML。
+function make(tag, text = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function badge(text, tone = "") {
+  const node = make("span", text, "pill");
+  node.dataset.tone = tone;
+  return node;
+}
+function notice(text) {
+  const toast = byId("toast");
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 5000);
+}
+function errorMessage(error) {
+  const details = typeof error?.message === "string" ? error.message.split("\n")[0] : "";
+  notice(details || "操作暂未完成，请稍后重试。");
+}
+
+// 所有按钮经由同一个忙态，防止用户重复提交文件夹确认或启动同步。
+function applyControls() {
+  const data = view.snapshot;
+  const blocked = !data || view.busy;
+  const ready = Boolean(data?.output);
+  const available = {
+    choose: true, start: !data?.can_stop && !data?.starting, stop: data?.can_stop || data?.starting,
+    connect: true, index: data?.can_index, archive: data?.has_archive,
+    style: ready, mcp: ready, login: !data?.can_stop,
+  };
+  for (const [key, active] of Object.entries(available)) byId(key).disabled = blocked || !active;
+}
+async function transact(task) {
+  if (view.busy) return;
+  view.busy = true;
+  applyControls();
+  try {
+    await task();
+  } catch (error) {
+    errorMessage(error);
+  } finally {
+    view.busy = false;
+    await refreshOverview(true);
+    applyControls();
+    if (view.platform) await refreshBrowser();
+  }
+}
+async function refreshOverview(force = false) {
+  if (view.busy || view.editing) return;
+  try {
+    const data = await window.pywebview.api.snapshot();
+    if (view.busy || view.editing) return;
+    if (view.platform && view.snapshot && view.snapshot.output !== data.output) showOverview();
+    if (!view.snapshot || view.snapshot.output !== data.output || view.snapshot.login !== data.login) {
+      byId("login").checked = data.login;
+    }
+    view.snapshot = data;
+    byId("shared-path").value = data.output;
+    byId("app-status").textContent = data.starting ? "正在启动" : data.status;
+    byId("app-status").dataset.tone = data.status === "实时同步中" ? "live" : "";
+    const signature = JSON.stringify([Boolean(data.output), data.sources]);
+    if (force || signature !== view.signature) {
+      renderSources(data.sources, Boolean(data.output));
+      view.signature = signature;
+    }
+    applyControls();
+  } catch (error) {
+    byId("app-status").textContent = "暂时无法读取状态";
+    if (force) errorMessage(error);
+  }
+}
+function renderSources(sources, configured) {
+  const rows = document.createDocumentFragment();
+  for (const source of sources) {
+    const row = make("tr");
+    const platform = make("button", source.name + " ›", "source-link");
+    platform.disabled = !configured;
+    platform.addEventListener("click", () => openPlatform(source));
+    const platformCell = make("td");
+    platformCell.append(platform);
+
+    const accountCell = make("td");
+    const field = make("button", "", "account-field");
+    field.disabled = !configured;
+    field.title = "点击编辑账号，点击外部或按 Enter 保存";
+    field.setAttribute("aria-label", source.name + "账号，" + (source.account || "点击填写"));
+    field.append(make("span", "✎"), make("span", source.account || "点击填写账号"));
+    field.addEventListener("click", () => editAccount(source, accountCell));
+    accountCell.append(field);
+
+    const aggregate = make("td");
+    aggregate.append(badge(source.count ? "已聚合" : "未聚合", source.count ? "archived" : ""));
+    const sync = make("td");
+    sync.append(badge(source.sync, source.sync === "实时同步中" ? "live" : ""));
+    row.append(platformCell, accountCell, make("td", source.count), aggregate, sync);
+    rows.append(row);
+  }
+  byId("sources").replaceChildren(rows);
+}
+function editAccount(source, cell) {
+  if (view.editing) return;
+  const input = make("input", "", "account-input");
+  input.type = "text";
+  input.value = source.account;
+  input.placeholder = "输入账号，回车保存";
+  input.setAttribute("aria-label", source.name + "账号");
+  let finished = false;
+  const listeners = new AbortController();
+  view.editing = input;
+  cell.replaceChildren(input);
+  input.focus();
+  input.select();
+
+  // 失焦和点空白都提交；Esc 明确取消。finished 使多个焦点事件只触发一次。
+  async function finish(save) {
+    if (finished) return;
+    finished = true;
+    listeners.abort();
+    const value = input.value;
+    try {
+      if (save && value !== source.account) {
+        await window.pywebview.api.account(source.id, value);
+        notice("账号已保存。");
+      }
+    } catch (error) {
+      errorMessage(error);
+    } finally {
+      view.editing = null;
+      await refreshOverview(true);
+      if (input.isConnected) renderSources(view.snapshot.sources, Boolean(view.snapshot.output));
+    }
+  }
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (event.key === "Escape" || event.key === "Enter") {
+      event.preventDefault();
+      finish(event.key === "Enter");
+    }
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!cell.contains(event.target)) finish(true);
+  }, {capture: true, signal: listeners.signal});
+}
+
+function showOverview() {
+  view.platform = null;
+  view.session = null;
+  view.browseRequest++;
+  view.request++;
+  byId("browser").hidden = true;
+  byId("overview").hidden = false;
+}
+async function openPlatform(platform) {
+  view.platform = platform;
+  view.sessions = [];
+  view.session = null;
+  view.project = null;
+  view.request++;
+  byId("platform-title").textContent = platform.name;
+  byId("overview").hidden = true;
+  byId("browser").hidden = false;
+  byId("sort").value = "recent";
+  byId("model").replaceChildren();
+  byId("month").replaceChildren();
+  renderProjects();
+  renderSessions();
+  await refreshBrowser(true);
+}
+async function refreshBrowser(force = false) {
+  if (!view.platform || view.busy) return;
+  const request = ++view.browseRequest;
+  try {
+    const sessions = await window.pywebview.api.browse(view.platform.id);
+    if (request !== view.browseRequest) return;
+    if (force || JSON.stringify(sessions) !== JSON.stringify(view.sessions)) {
+      view.sessions = sessions;
+      if (view.project !== null && !sessions.some(row => row.project === view.project)) view.project = null;
+      renderProjects();
+      renderSessions();
+    }
+  } catch (error) {
+    if (force && request === view.browseRequest) errorMessage(error);
+  }
+}
+function renderProjects() {
+  const counts = new Map();
+  for (const session of view.sessions) counts.set(session.project, (counts.get(session.project) || 0) + session.count);
+  const total = view.sessions.reduce((sum, session) => sum + session.count, 0);
+  const entries = [[null, total], ...[...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))];
+  const rows = entries.map(([project, count]) => {
+    const button = make("button", "", "project-link");
+    const name = project === null ? "全部项目" : project === "" ? "未识别项目"
+      : project.split(" | ").map(path => path.split(/[\\/]/).filter(Boolean).at(-1) || path).join("、");
+    button.title = project || name;
+    button.setAttribute("aria-pressed", String(view.project === project));
+    button.append(make("span", name), make("span", count, "muted"));
+    button.addEventListener("click", () => {
+      view.project = project;
+      renderProjects();
+      renderSessions();
+    });
+    return button;
+  });
+  byId("projects").replaceChildren(...rows);
+}
+function setOptions(select, options) {
+  const previous = select.value;
+  select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  if (options.some(([value]) => value === previous)) select.value = previous;
+}
+function renderSessions() {
+  const local = view.sessions.filter(row => view.project === null || view.project === row.project);
+  const models = new Set(local.flatMap(row => row.models.length ? row.models : [unknownModel]));
+  const months = new Set(local.map(row => row.month));
+  setOptions(byId("model"), [["", "所有模型"], ...[...models].sort().map(value => [value, value])]);
+  const dates = [...months].sort((a, b) => a === unknownMonth ? 1 : b === unknownMonth ? -1 : b.localeCompare(a));
+  setOptions(byId("month"), [["", "所有时间"], ...dates.map(value => [value, value])]);
+  const model = byId("model").value;
+  const month = byId("month").value;
+  const sort = byId("sort").value;
+  const filtered = local.filter(row => (!model || (row.models.length ? row.models : [unknownModel]).includes(model))
+    && (!month || row.month === month));
+  filtered.sort((a, b) => b.latest.localeCompare(a.latest) || a.identifier.localeCompare(b.identifier));
+  if (sort === "count") filtered.sort((a, b) => b.count - a.count);
+  if (sort === "model") filtered.sort((a, b) => (a.models[0] || unknownModel).localeCompare(b.models[0] || unknownModel));
+  const rows = filtered.map(session => {
+    const tr = make("tr");
+    tr.dataset.identifier = session.identifier;
+    const title = make("td");
+    const open = make("button", session.title || session.identifier, "chat-link");
+    open.title = open.textContent;
+    open.addEventListener("click", () => selectSession(session));
+    title.append(open);
+    const modelNames = make("td", session.models.join("、") || unknownModel);
+    modelNames.title = modelNames.textContent;
+    tr.append(title, modelNames, make("td", session.time), make("td", session.count));
+    return tr;
+  });
+  byId("sessions").replaceChildren(...rows);
+  const empty = byId("empty-sessions");
+  empty.hidden = Boolean(rows.length);
+  empty.textContent = view.sessions.length ? "当前筛选下没有会话。" : "此平台还没有聚合聊天。";
+  const selection = filtered.find(item => item.identifier === view.session?.identifier) || filtered[0];
+  if (selection?.identifier !== view.session?.identifier || selection?.count !== view.session?.count || !selection) {
+    selectSession(selection || null);
+  } else {
+    markSelected();
+  }
+}
+function markSelected() {
+  for (const row of byId("sessions").rows) row.toggleAttribute("data-selected", row.dataset.identifier === view.session?.identifier);
+}
+async function selectSession(session) {
+  view.session = session;
+  view.offset = 0;
+  view.request++;
+  markSelected();
+  byId("chat-title").textContent = session?.title || session?.identifier || "选择会话";
+  byId("chat-details").textContent = session ? session.count + " 条消息" : "";
+  byId("messages").replaceChildren();
+  byId("more").hidden = true;
+  if (session) await loadMessages();
+}
+async function loadMessages() {
+  if (!view.platform || !view.session) return;
+  const request = ++view.request;
+  byId("more").disabled = true;
+  try {
+    const data = await window.pywebview.api.messages(view.platform.id, view.session.identifier, view.offset);
+    if (request !== view.request) return;
+    const entries = data.items.map(message => {
+      const card = make("article", "", "message");
+      card.dataset.role = message.role === "user" ? "user" : "assistant";
+      const label = [message.role === "user" ? "你" : "AI", message.model, message.created_at].filter(Boolean).join(" · ");
+      card.append(make("strong", label), make("pre", message.text, "message-text"));
+      return card;
+    });
+    byId("messages").append(...entries);
+    view.offset += entries.length;
+    byId("more").hidden = view.offset >= data.total || !entries.length;
+  } catch (error) {
+    if (request === view.request) errorMessage(error);
+  } finally {
+    byId("more").disabled = false;
+  }
+}
+
+async function propose(mode) {
+  await transact(async () => {
+    const proposal = await window.pywebview.api.propose(mode);
+    if (!proposal) return;
+    const dialog = byId("confirm");
+    byId("confirm-path").textContent = proposal.path;
+    byId("confirm-text").textContent = proposal.prompt;
+    dialog.returnValue = "";
+    dialog.showModal();
+    const result = await new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), {once: true}));
+    if (result === "ok") notice(await window.pywebview.api.confirm(proposal.token, byId("login").checked));
+  });
+}
+async function copyText(text) {
+  const input = make("textarea");
+  input.value = text;
+  byId("toast").after(input);
+  input.select();
+  const ok = document.execCommand("copy");
+  input.remove();
+  if (!ok) await navigator.clipboard.writeText(text);
+}
+for (const [button, mode] of [["choose", "select"], ["start", "start"], ["connect", "connect"]]) {
+  byId(button).addEventListener("click", () => propose(mode));
+}
+for (const name of ["stop", "index", "archive", "style", "mcp"]) {
+  byId(name).addEventListener("click", () => transact(async () => {
+    const result = await window.pywebview.api.action(name);
+    if (name === "mcp") {
+      await copyText(result);
+      notice("已复制本地 MCP 配置。");
+    } else notice(result);
+  }));
+}
+for (const id of ["model", "month", "sort"]) byId(id).addEventListener("change", renderSessions);
+byId("back").addEventListener("click", showOverview);
+byId("home").addEventListener("click", event => { event.preventDefault(); showOverview(); });
+byId("more").addEventListener("click", loadMessages);
+// 防止拖入文件或网址时将窗口导航到其他页面。
+for (const event of ["drop", "dragover"]) document.addEventListener(event, e => e.preventDefault());
+window.memoryHubOpenSetup = () => {
+  if (window.pywebview?.api) propose("select");
+  else setupRequested = true;
+};
+
+let ready = false;
+async function initialize() {
+  if (ready) return;
+  ready = true;
+  await refreshOverview(true);
+  if (setupRequested) propose("select");
+  async function poll() {
+    await refreshOverview();
+    if (view.platform) await refreshBrowser();
+    setTimeout(poll, 1800);
+  }
+  setTimeout(poll, 1800);
+}
+applyControls();
+window.addEventListener("pywebviewready", initialize, {once: true});
+if (window.pywebview?.api?.snapshot) initialize();

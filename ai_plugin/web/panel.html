@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-@@NONCE@@'; style-src 'nonce-@@NONCE@@'; base-uri 'none'; form-action 'none'">
+  <title>MemoryHub</title>
+  <style nonce="@@NONCE@@">@@STYLES@@</style>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="#overview" id="home"><span class="brand-mark" aria-hidden="true"></span>MemoryHub</a>
+    <span id="app-status" class="pill">载入中</span>
+  </header>
+  <main id="overview">
+    <section class="section-title"><h1>聊天归档</h1></section>
+    <section class="card settings" aria-label="共享文件夹">
+      <label for="shared-path">共享文件夹</label>
+      <div class="path-line">
+        <input id="shared-path" readonly placeholder="请选择共享文件夹">
+        <button id="choose">选择文件夹</button>
+      </div>
+      <label class="checkbox"><input type="checkbox" id="login"> Windows 登录后自动同步</label>
+      <div class="actions">
+        <button class="primary" id="start">保存并启动</button>
+        <button id="stop">停止同步</button>
+        <button id="connect">仅连接已有归档</button>
+        <button id="index">更新归档索引</button>
+        <button id="archive">打开 AI-ALL.txt</button>
+        <button id="style">编辑风格</button>
+        <button id="mcp">复制 MCP 配置</button>
+      </div>
+    </section>
+    <section class="card source-card">
+      <header class="card-header"><h2>聊天记忆聚合来源</h2><span class="muted">点击账号填写，点击平台查看会话</span></header>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>平台</th><th>账号</th><th>会话数</th><th>聚合状态</th><th>同步状态</th></tr></thead>
+          <tbody id="sources"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <main id="browser" hidden>
+    <section class="section-title browser-title">
+      <button id="back" class="subtle">← 聚合来源</button>
+      <h1 id="platform-title"></h1>
+    </section>
+    <div class="workspace">
+      <nav class="card project-pane" aria-label="项目排行">
+        <header class="card-header"><h2>项目</h2><span class="muted">按消息数排行</span></header>
+        <div id="projects" class="project-list"></div>
+      </nav>
+      <section class="card conversation-pane" aria-label="会话">
+        <header class="card-header filters">
+          <label>模型<select id="model"></select></label>
+          <label>月份<select id="month"></select></label>
+          <label>排序<select id="sort"><option value="recent">最近消息</option><option value="count">消息数</option><option value="model">模型名称</option></select></label>
+        </header>
+        <div class="table-scroll sessions">
+          <table>
+            <thead><tr><th>会话</th><th>模型</th><th>最近消息</th><th>消息数</th></tr></thead>
+            <tbody id="sessions"></tbody>
+          </table>
+          <p class="empty" id="empty-sessions" hidden></p>
+        </div>
+        <section class="reader" aria-label="聊天正文">
+          <header id="reader-heading"><h2 id="chat-title">选择会话</h2><span class="muted" id="chat-details"></span></header>
+          <div id="messages"></div>
+          <button id="more" hidden>加载更多消息</button>
+        </section>
+      </section>
+    </div>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="confirm">
+    <h2>确认共享文件夹</h2>
+    <p id="confirm-path"></p><p id="confirm-text"></p>
+    <form method="dialog" class="actions"><button value="cancel">取消</button><button value="ok" class="primary">确认</button></form>
+  </dialog>
+  <script type="module" nonce="@@NONCE@@">@@SCRIPT@@</script>
+</body>
+</html>

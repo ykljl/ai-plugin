@@ -90,6 +90,20 @@ def _save_settings(path: Path, settings: DesktopSettings) -> None:
             temp_path.unlink(missing_ok=True)
 
 
+def persist_desktop_settings(path: Path, settings: DesktopSettings, previous: DesktopSettings | None) -> None:
+    """同步更新设置和 Windows 登录任务，保存失败时恢复原登录状态。"""
+    was_enabled = bool(previous and previous.start_at_login)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if settings.start_at_login or was_enabled:
+        set_login_startup(path, settings.start_at_login)
+    try:
+        _save_settings(path, settings)
+    except OSError:
+        if was_enabled != settings.start_at_login:
+            set_login_startup(path, was_enabled)
+        raise
+
+
 class DesktopWindow:
     """用独立后台进程归档，关闭窗口后仍可继续同步。"""
 
@@ -395,16 +409,7 @@ class DesktopWindow:
 
     def _persist_settings(self, settings: DesktopSettings) -> None:
         """保存配置和登录启动选项，文件保存失败时恢复原来的登录选项。"""
-        was_enabled = bool(self.settings and self.settings.start_at_login)
-        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
-        if settings.start_at_login or was_enabled:
-            set_login_startup(self.settings_path, settings.start_at_login)
-        try:
-            _save_settings(self.settings_path, settings)
-        except OSError:
-            if was_enabled != settings.start_at_login:
-                set_login_startup(self.settings_path, was_enabled)
-            raise
+        persist_desktop_settings(self.settings_path, settings, self.settings)
         self.settings = settings
 
     def _launch_worker(self) -> None:
@@ -583,6 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="MemoryHub Windows 桌面启动器")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--watch", type=Path, metavar="OUTPUT", help="持续同步指定目录")
+    modes.add_argument("--refresh-index", type=Path, metavar="OUTPUT", help="补录已有归档的项目和模型索引")
     modes.add_argument("--once", type=Path, metavar="OUTPUT", help="同步一轮后退出")
     modes.add_argument("--mcp", action="store_true", help="读取所选归档并提供本地 MCP 服务")
     modes.add_argument("--setup", action="store_true", help="打开共享文件夹选择器")
@@ -610,6 +616,11 @@ def main(argv: list[str] | None = None) -> int:
             with mcp_streams() as (reader, writer):
                 return serve(None, reader, writer, open_setup=folder_setup_opener(settings_path),
                              current_output=selected_output)
+        if args.refresh_index is not None:
+            updated = app.refresh_archive_index(args.refresh_index, sources)
+            if sys.stdout is not None:
+                print(f"索引已更新：{updated} 个会话。")
+            return 0
         if args.once is not None:
             return app.run(args.once.resolve(), once=True, sources=sources)
         if args.watch is not None:
@@ -620,6 +631,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             return _worker(settings.output, settings_path, sources)
         register_desktop(settings_path)
+        if os.name == "nt":
+            from .web_panel import run_web_panel  # 项目 WebView2 入口，仅图形模式加载。
+            if run_web_panel(settings_path, choose_folder=args.setup):
+                return 0
         return _run_gui(settings_path, choose_folder=args.setup)
     except (OSError, ValueError, RuntimeError) as error:
         if sys.stderr is not None:

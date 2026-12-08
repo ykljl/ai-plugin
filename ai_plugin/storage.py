@@ -172,7 +172,8 @@ class ArchiveStore:
             for key, transcript in snapshots.items():
                 history = self._saved_messages("imported_history", key)
                 messages = _merge_messages(history, transcript.messages) if history else transcript.messages
-                self._save_conversation(key, messages, transcript.project)
+                self._save_conversation(key, messages)
+                self._save_details(key, messages, transcript)
                 if transcript.account is not None:
                     # 两个标注互相矛盾时保留空标记，避免把合并记录归到某个账号。
                     self.connection.execute(
@@ -200,7 +201,9 @@ class ArchiveStore:
                     (*key, _payload(history)),
                 )
                 current = self._saved_messages("conversations", key)
-                self._save_conversation(key, _merge_messages(history, current) if current else history)
+                merged = _merge_messages(history, current) if current else history
+                self._save_conversation(key, merged)
+                self._save_details(key, merged)
 
     def _saved_messages(self, table: str, key: tuple[str, str]) -> list[dict]:
         """从程序指定的固定表读取一份已保存的会话，缺失时返回空列表。"""
@@ -211,7 +214,7 @@ class ArchiveStore:
         saved = self.connection.execute(query, key).fetchone()
         return json.loads(saved[0]) if saved else []
 
-    def _save_conversation(self, key: tuple[str, str], messages: list[dict], project: str = "") -> None:
+    def _save_conversation(self, key: tuple[str, str], messages: list[dict]) -> None:
         """用已经合并好的消息更新单个索引项和正文，交由调用方统一提交事务。"""
         latest = max((timestamp(message.get("created_at")) for message in messages), default="")
         self.connection.execute(
@@ -226,20 +229,40 @@ class ArchiveStore:
             (*key, latest, len(messages), _payload(messages)),
         )
 
-        # 单独保存可浏览的元数据，列表查询无需逐条读取或解码整个聊天正文。
-        title = next((message["text"] for message in messages if message["role"] == "user"), "")
-        models = sorted({model for message in messages if (model := metadata_label(message.get("model"), 100))})
+    def refresh_details(self, snapshots: dict[tuple[str, str], Transcript]) -> int:
+        """只补写已有会话的索引。返回实际更新的行数，不改动归档正文。"""
+        before = self.connection.total_changes
+        with self.connection:
+            for key, transcript in snapshots.items():
+                if self.connection.execute("SELECT 1 FROM conversations WHERE source = ? AND conversation_id = ?", key).fetchone():
+                    self._save_details(key, transcript.messages, transcript)
+        return self.connection.total_changes - before
+
+    def _save_details(self, key: tuple[str, str], messages: list[dict], transcript: Transcript | None = None) -> None:
+        """存储本机浏览索引。文本迁移没有元数据时保留先前已识别的字段。"""
+        project = transcript.project if transcript else ""
+        title = transcript.title if transcript else ""
+        title = title or next((message["text"] for message in messages if message["role"] == "user"), "")
+        models = {model for message in messages if (model := metadata_label(message.get("model"), 100))}
+        if transcript:
+            models.update(transcript.models)
+        values = (*key, metadata_label(project), metadata_label(title, 120), json.dumps(sorted(models), ensure_ascii=False))
+        if transcript is None:
+            # 从便携文件导入时缺少来源索引，补齐新会话并保留已有索引。
+            self.connection.execute("INSERT OR IGNORE INTO conversation_details VALUES (?, ?, ?, ?, ?)", values)
+            return
         self.connection.execute(
             """
             INSERT INTO conversation_details VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (source, conversation_id) DO UPDATE SET
                 project = coalesce(nullif(excluded.project, ''), conversation_details.project),
-                title = excluded.title,
-                models = excluded.models
+                title = coalesce(nullif(excluded.title, ''), conversation_details.title),
+                models = coalesce(nullif(excluded.models, '[]'), conversation_details.models)
             WHERE (excluded.project != '' AND conversation_details.project != excluded.project)
-               OR conversation_details.title != excluded.title OR conversation_details.models != excluded.models
+               OR (excluded.title != '' AND conversation_details.title != excluded.title)
+               OR (excluded.models != '[]' AND conversation_details.models != excluded.models)
             """,
-            (*key, metadata_label(project), metadata_label(title, 120), json.dumps(models, ensure_ascii=False)),
+            values,
         )
 
     def counts(self) -> tuple[int, int]:

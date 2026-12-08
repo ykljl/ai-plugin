@@ -77,10 +77,15 @@ try {
     $buildRequirements = Join-Path $PSScriptRoot 'requirements-build.txt'
     & $isolatedPython -B -m pip --isolated --disable-pip-version-check install --no-cache-dir --index-url 'https://pypi.org/simple/' --require-hashes --only-binary ':all:' -r $buildRequirements
     Assert-NativeSuccess 'Install build dependencies'
+    # 仅 proxy-tools 没有官方 wheel，其余依赖都使用锁定并校验的 wheel。
+    $desktopRequirements = Join-Path $projectDirectory 'requirements-desktop.txt'
+    & $isolatedPython -B -m pip --isolated --disable-pip-version-check install --no-cache-dir --index-url 'https://pypi.org/simple/' --require-hashes '--only-binary=:all:' '--no-binary=proxy-tools' --no-build-isolation -r $desktopRequirements
+    Assert-NativeSuccess 'Install desktop WebView dependencies'
     if ($PrepareOnly) { return }
 
-    # onedir 构建保留运行时 DLL 和 Tcl/Tk，不用在用户运行程序时将它们解压到 C 盘。
-    & $isolatedPython -B -m PyInstaller --noconfirm --onedir --windowed --name 'MemoryHub' --paths $projectDirectory --distpath $binaryDirectory --workpath (Join-Path $buildDirectory 'work') --specpath $buildDirectory $desktopEntry
+    # onedir 保留 WebView SDK、兼容界面和其他运行资源，HTML、CSS 与 JavaScript 一起打包。
+    $webAssets = Join-Path $projectDirectory 'ai_plugin\\web'
+    & $isolatedPython -B -m PyInstaller --noconfirm --onedir --windowed --name 'MemoryHub' --add-data "$webAssets;ai_plugin/web" --paths $projectDirectory --distpath $binaryDirectory --workpath (Join-Path $buildDirectory 'work') --specpath $buildDirectory $desktopEntry
     Assert-NativeSuccess 'Build MemoryHub'
     $bundleDirectory = Join-Path $binaryDirectory 'MemoryHub'
     $entry = Join-Path $bundleDirectory 'MemoryHub.exe'

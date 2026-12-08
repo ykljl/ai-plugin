@@ -141,15 +141,23 @@ def _gather(readers: dict, inbox: InboxReader) -> tuple[dict[tuple[str, str], Tr
     return snapshots, pending
 
 
-def run(
-    output: Path,
-    *,
-    once: bool = False,
-    sources: dict[str, Path] | None = None,
-    stop_requested: Callable[[], bool] | None = None,
-) -> int:
-    """执行一次归档或持续检查。指定 sources 时，只读取明确传入的连接器。"""
+def refresh_archive_index(output: Path, sources: dict[str, Path] | None = None) -> int:
+    """扫描本机来源并为现有归档补充项目和模型。只写索引表，已有聊天全文不变。"""
+    output = output.resolve(strict=True)
     roots = default_sources() if sources is None else sources
+    validate_destination(output, roots)
+    state = output / STATE_NAME
+    db = state / "archive.sqlite3"
+    if state.is_symlink() or state.is_junction() or not db.is_file():
+        raise ValueError("此目录没有可更新的本地会话数据库。")
+    readers = _make_readers(roots)
+    with _directory_lock(state / "sync.lock"), closing(ArchiveStore(db)) as store:
+        snapshots, _ = _gather(readers, InboxReader(state / "inbox"))
+        return store.refresh_details(snapshots)
+
+
+def _make_readers(roots: dict[str, Path]) -> dict:
+    """用同一来源映射创建同步和索引重建共用的读取器。"""
     factories = {
         "codex": CodexReader,
         "antigravity": SourceReader,
@@ -161,7 +169,19 @@ def run(
     unknown = set(roots) - set(factories)
     if unknown:
         raise ValueError("存在无法识别的聊天来源。")
-    readers = {name: factories[name](root.resolve()) for name, root in roots.items()}
+    return {name: factories[name](root.resolve()) for name, root in roots.items()}
+
+
+def run(
+    output: Path,
+    *,
+    once: bool = False,
+    sources: dict[str, Path] | None = None,
+    stop_requested: Callable[[], bool] | None = None,
+) -> int:
+    """执行一次归档或持续检查。指定 sources 时，只读取明确传入的连接器。"""
+    roots = default_sources() if sources is None else sources
+    readers = _make_readers(roots)
     output = output.resolve()
     validate_destination(output, roots)
 

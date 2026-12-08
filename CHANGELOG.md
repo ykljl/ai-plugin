@@ -1,5 +1,11 @@
 # 更新日志
 
+## [0.9.0](https://github.com/ykljl/memoryhub/releases/tag/v0.9.0)
+
+- Windows 面板使用 Edge WebView2。账号格显示编辑入口，点击外部或按 Enter 保存，Esc 取消。
+- 从 Antigravity 的摘要库读取工作区和标题，从日志补录模型。已有归档支持单独重建索引。
+- 项目筛选、会话列表和长聊天分页在同一个窗口内操作。
+
 ## [0.8.0](https://github.com/ykljl/memoryhub/releases/tag/v0.8.0)
 
 - 「聊天记忆聚合来源」新增聚合状态和同步状态，账号可双击原位填写。
