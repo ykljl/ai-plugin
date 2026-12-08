@@ -6,6 +6,7 @@ import json  # 标准库 JSON 模块，用于逐行解析 Antigravity 的记录�
 from pathlib import Path  # 标准库路径类型，用于组合和检查 Windows 路径。
 import os  # 标准库操作系统模块，用于核对已打开文件的身份和修改时间。
 import stat  # 标准库文件属性模块，用于识别普通文件、目录和重解析点。
+from unicodedata import category  # 标准库字符分类，用于拒绝账号名称中的控制字符。
 from uuid import UUID  # 标准库 UUID 类型，用于识别 Antigravity 会话目录和文件。
 
 
@@ -20,6 +21,17 @@ class Transcript:
 
     messages: list[dict]
     source_file: str
+    account: str | None = None  # 来源明确提供账号时才填写，旧会话保持未知。
+
+
+def normalize_account(value: object) -> str:
+    """校验显示账号。返回去掉首尾空白的名称，无效时报告错误。"""
+    if not isinstance(value, str) or any(category(char).startswith("C") for char in value):
+        raise ValueError("账号名称必须是可显示的文字。")
+    name = value.strip()
+    if not 1 <= len(name) <= 80:
+        raise ValueError("账号名称长度须为 1 至 80 个字符。")
+    return name
 
 
 @dataclass(frozen=True)

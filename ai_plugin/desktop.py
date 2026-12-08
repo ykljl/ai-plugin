@@ -11,12 +11,13 @@ import sys  # 标准库运行时工具，用于判断源码模式下是否能输
 import tempfile  # 标准库临时文件工具，用于原子更新本地设置文件。
 import time  # 标准库单调时钟，为后台进程正常停止设置等待上限。
 import tkinter as tk  # 标准库 GUI 模块，用于呈现目录选择和同步状态。
-from tkinter import filedialog, messagebox, ttk  # 标准库界面组件，提供原生目录对话框和控件。
+from tkinter import filedialog, messagebox, simpledialog, ttk  # 标准库界面组件，提供原生目录对话框和控件。
 
 from . import app  # 项目同步模块，负责读取来源并持续生成 AI-ALL.txt。
 from .archive_setup import LegacySyncActiveError, inspect_folder, prepare_confirmed  # 项目归档设置模块，用于检查、迁移和识别旧同步任务。
 from .mcp import serve  # 项目 MCP 服务，向其他 AI 提供只读的共享记忆搜索。
 from .setup_bridge import folder_setup_opener, mcp_client_config, register_desktop  # 项目桥接模块，提供设置入口和客户端配置。
+from .source_inventory import SourceInventory, SourceSummary, set_manual_names  # 项目来源统计模块，读取会话数和账号标注。
 from .stdio import mcp_streams  # 项目 Windows 管道适配，将客户端提供的管道作为 UTF-8 流。
 from .style_profile import editable_style  # 项目风格档案模块，在选定目录打开偏好文件。
 from .win_worker import (  # 项目 Windows 模块，提供后台控制和登录任务配置。
@@ -103,8 +104,12 @@ class DesktopWindow:
         self.output = tk.StringVar(value=str(self.settings.output) if self.settings else "")
         self.auto_start = tk.BooleanVar(value=self.settings.start_at_login if self.settings else False)
 
+        self.inventory = SourceInventory()
+        self.source_rows: dict[str, SourceSummary] = {}
+        self.inventory_view: tuple[Path | None, tuple[SourceSummary, ...], str] | None = None
+
         root.title("AI-Plugin · 共享文件夹")
-        root.minsize(560, 280)
+        root.minsize(640, 500)
         panel = ttk.Frame(root, padding=22)
         panel.grid(sticky="nsew")
         root.columnconfigure(0, weight=1)
@@ -135,7 +140,113 @@ class DesktopWindow:
             row=5, column=1, sticky="e", pady=(0, 10)
         )
         ttk.Label(panel, textvariable=self.status, wraplength=500).grid(row=6, column=0, columnspan=2, sticky="w")
+        self._build_sources(panel)
         self.refresh()
+        self.refresh_sources()
+
+    def _build_sources(self, panel: ttk.Frame) -> None:
+        """在共享文件夹窗口中装配来源列表和账号编辑入口。"""
+        sources = ttk.LabelFrame(panel, text="聊天同步来源", padding=10)
+        sources.grid(row=7, column=0, columnspan=2, sticky="nsew", pady=(14, 0))
+        panel.rowconfigure(7, weight=1)
+        sources.columnconfigure(0, weight=1)
+        sources.rowconfigure(0, weight=1)
+        self.source_table = ttk.Treeview(
+            sources, columns=("platform", "account", "count", "origin"), show="headings",
+            selectmode="browse", height=6,
+        )
+        for column, title, width in (
+            ("platform", "平台", 160),
+            ("account", "账号", 145),
+            ("count", "已归档会话", 85),
+            ("origin", "账号来源", 95),
+        ):
+            self.source_table.heading(column, text=title)
+            self.source_table.column(column, width=width, anchor="center" if column == "count" else "w")
+        self.source_table.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(sources, orient="vertical", command=self.source_table.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.source_table.configure(yscrollcommand=scrollbar.set)
+
+        self.account_button = ttk.Button(sources, text="标注账号…", command=self.edit_source_accounts, state="disabled")
+        self.account_button.grid(row=1, column=0, sticky="w", pady=(8, 0))
+        self.source_table.bind("<<TreeviewSelect>>", self._source_selection_changed)
+        self.source_status = tk.StringVar()
+        ttk.Label(sources, textvariable=self.source_status, wraplength=540).grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
+
+    def _source_selection_changed(self, _event: tk.Event | None = None) -> None:
+        """根据选择状态启用入口，列表为空时禁用账号编辑按钮。"""
+        self.account_button.configure(state="normal" if self.source_table.selection() else "disabled")
+
+    def _refresh_source_rows(self) -> None:
+        """读取当前目录的来源统计，保留选中行并更新新增平台或账号。"""
+        output = self.settings.output if self.settings else None
+        summaries = ()
+        note = "请选择共享文件夹。"
+        if output is not None:
+            try:
+                summaries = self.inventory.read(output)
+                note = (
+                    "此处显示已经归档的聊天。手动标注仅用于标识平台账号。"
+                    if summaries else "尚未归档聊天。来源写入第一条消息后会自动出现。"
+                )
+            except (OSError, ValueError, RecursionError, sqlite3.Error):
+                if self.inventory_view and self.inventory_view[0] == output:
+                    summaries = self.inventory_view[1]
+                note = "暂时无法读取来源或账号标注，将自动重试。"
+        view = (output, summaries, note)
+        if view == self.inventory_view:
+            return
+        selection = self.source_table.selection()
+        scroll = self.source_table.yview()[0]
+        self.source_table.delete(*self.source_table.get_children())
+        self.source_rows.clear()
+        for summary in summaries:
+            # 连接器能标注具体会话；手动标注只对应平台，因此会话数显示空值。
+            entries = [
+                (account or "未识别", count, "连接器提供" if account else "无账号信息")
+                for account, count in summary.accounts
+            ]
+            entries.extend((name, "—", "手动标注") for name in summary.manual_names)
+            for index, entry in enumerate(entries):
+                row = f"{summary.source}:{index}"
+                self.source_table.insert("", "end", iid=row, values=(summary.platform, *entry))
+                self.source_rows[row] = summary
+        if self.inventory_view and self.inventory_view[0] == output:
+            if selection and self.source_table.exists(selection[0]):
+                self.source_table.selection_set(selection[0])
+            self.source_table.yview_moveto(scroll)
+        self.source_status.set(note)
+        self._source_selection_changed()
+        self.inventory_view = view
+
+    def refresh_sources(self) -> None:
+        """定期刷新来源列表，账号标注和日志变化无需重启桌面窗口。"""
+        self._refresh_source_rows()
+        self.root.after(1500, self.refresh_sources)
+
+    def edit_source_accounts(self) -> None:
+        """编辑选中平台的手动标签。取消或已切换目录时保留旧设置。"""
+        selection = self.source_table.selection()
+        if not selection or not self.settings:
+            return
+        output = self.settings.output
+        summary = self.source_rows[selection[0]]
+        entry = simpledialog.askstring(
+            "标注账号", f"{summary.platform} 的账号别名。多个名称用逗号分隔，清空可移除标注。\n"
+            "此标签用于查看来源，已有聊天的账号归属保持原样。",
+            initialvalue="，".join(summary.manual_names), parent=self.root,
+        )
+        if entry is None or not self.settings or self.settings.output != output:
+            return
+        try:
+            set_manual_names(output, summary.source, entry)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("无法保存账号标注", str(error), parent=self.root)
+            return
+        self._refresh_source_rows()
 
     def choose_output(self) -> None:
         """选择目录并从中检查已有归档，在用户确认后再切换同步。"""

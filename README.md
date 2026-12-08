@@ -11,6 +11,14 @@ AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 归档是纯文本，保存已读取的用户和助手正文。请选择访问权限合适的文件夹。程序在本机读取和写入，原始记录保持只读。`.ai-plugin` 保存复原归档需要的数据库、同步状态以及外部连接器入口。停止或关闭单个 AI 后已保存的会话会保留。
 
+## 查看已共享的平台和账号
+
+打开 Windows 程序，在「聊天同步来源」查看共享文件夹内已经归档的平台、账号和会话数。首次写入聊天后，新平台会自动出现。已停止同步的平台仍会显示已有记录。只通过 MCP 读取归档的客户端，需要接入聊天写入后才会出现在列表中。
+
+连接器提供账号时，程序按账号显示会话数。同平台有多个账号时可以分别显示。内置日志和旧归档缺少可确定的账号时，会显示「未识别」。选中平台并点「标注账号」，可以填写多个账号别名，用逗号分隔。手动别名仅标识平台账号，原有会话的账号归属保持原样。
+
+账号别名和会话的账号信息存放在该共享文件夹内的 `.ai-plugin/accounts.json` 和 `.ai-plugin/archive.sqlite3`。程序不会把这些字段加入 `AI-ALL.txt` 或 MCP 查询结果。完整备份整个文件夹即可保留来源账号显示。
+
 ## 备份与恢复个人风格
 
 在独立程序点「编辑风格档案」，把想带走的语气、详略、输出格式、回答示例和各平台自定义指令保存到共享文件夹里的 `AI-STYLE.md`。后台监视这个文件，保存后会把风格和聊天一起写进 `AI-ALL.txt`。将合并文件复制到另一个目录后，程序仍能读取其中的风格档案。单独编辑风格文档时，请使用 UTF-8，最大 32 KiB。
@@ -21,11 +29,11 @@ AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 ## 在 AI 软件中接入共享记忆
 
-先打开 v0.5.0 或更新版 `AI-Plugin.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
+先打开 v0.6.0 或更新版 `AI-Plugin.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
 
 ### Codex 桌面客户端
 
-1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.5.0`，「稀疏路径」留空。
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.6.0`，「稀疏路径」留空。
 2. 安装或更新 **AI-Plugin 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 3. 也可以开启插件安装后的设置引导，或在聊天中输入「打开共享文件夹设置」。在本机窗口确认后，再使用「在共享记忆里查我之前关于某个项目的记录」查询历史。
 
@@ -34,7 +42,7 @@ Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://l
 如果已经把 `ai-plugin` 市场固定到旧版本，先在市场列表移除那条旧来源，再添加下方的版本。也可以先执行 `codex plugin marketplace remove ai-plugin`。
 
 ```powershell
-codex plugin marketplace add ykljl/ai-plugin --ref v0.5.0
+codex plugin marketplace add ykljl/ai-plugin --ref v0.6.0
 codex plugin add ai-plugin@ai-plugin
 ```
 
@@ -96,6 +104,7 @@ claude plugin install ai-plugin@ai-plugin
 {
   "schema_version": 1,
   "source": "example-ai",
+  "account": "工作账号",
   "conversation_id": "my-session-1",
   "messages": [
     {"role": "user", "text": "这是测试问题。", "created_at": "2026-01-01T08:00:00Z"},
@@ -104,7 +113,7 @@ claude plugin install ai-plugin@ai-plugin
 }
 ```
 
-`source` 使用小写字母、数字和连字符，最多 40 字符。`conversation_id` 使用字母、数字、`.`、`_` 或 `-`，最多 128 字符。`created_at` 可省略，建议提供带时区的 ISO 8601 时间。每次传入该会话的完整消息列表，后续新增消息沿用同一个来源、编号和文件名。先写同目录临时文件，再用原子替换发布 `.json`。单个快照最多 32 MiB。
+`source` 使用小写字母、数字和连字符，最多 40 字符。`conversation_id` 使用字母、数字、`.`、`_` 或 `-`，最多 128 字符。`created_at` 可省略，建议提供带时区的 ISO 8601 时间。每次传入该会话的完整消息列表，后续新增消息沿用同一个来源、编号和文件名。`account` 可省略，填写最多 80 个字符的账号别名。若连接器提供多个账号，请令每个会话编号在整个来源内唯一，例如带上稳定的账号标识。请勿在账号字段中写入密码或访问令牌。先写同目录临时文件，再用原子替换发布 `.json`。单个快照最多 32 MiB。
 
 ## 从源码运行
 
@@ -124,6 +133,7 @@ py -3.13 -B -m venv .venv
 | 模块 | 作用 |
 | --- | --- |
 | `ai_plugin/desktop.py` | 选择归档文件夹，控制启动和停止，配置当前用户登录启动。 |
+| `ai_plugin/source_inventory.py` | 读取数据库中各平台的会话数量，保留账号标注的来源。 |
 | `ai_plugin/app.py` | 注册兼容来源，控制增量扫描和本机状态。 |
 | `ai_plugin/source.py`、`ai_plugin/codex_source.py` | 读取 Antigravity 和 Codex 的文本记录。 |
 | `ai_plugin/extra_sources.py` | 读取 Claude Code 与 Gemini CLI。 |
@@ -137,7 +147,14 @@ py -3.13 -B -m venv .venv
 
 可按连接器、运行循环、存储、发布全文的顺序读代码。连接器先将不同软件的原始记录转换为一套字段。程序使用来源与会话编号去重，再用临时文件一次替换合并稿。读取者在同步过程中可以打开同一个路径。
 
-测试使用合成会话，不需要登录任何 AI 平台。
+可以跟着新增的「聊天同步来源」读一遍完整数据流：
+
+1. 从 `inbox.py` 的 `_decode_snapshot` 开始。它把可选的 `account` 校验后存进 `Transcript`，不同来源的会话从这里用同一结构进入同步流程。
+2. 看 `storage.py` 的 `ArchiveStore.update`。归档正文和账号标注在同一个 SQLite 事务提交。旧数据库在首次同步时补建账号表。
+3. 看 `source_inventory.py` 的 `_database_counts`。SQL 以平台和账号分组，用左连接保留没有账号的会话。手动别名另存，避免把整个平台的历史误归到某个账号。
+4. 看 `desktop.py` 的 `refresh_sources`。Tk 的 `after` 定时读取统计，文件有变化时就能更新来源列表。
+
+测试使用合成会话，无需登录任何 AI 平台。
 
 ```powershell
 .\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -v

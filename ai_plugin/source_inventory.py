@@ -1,0 +1,138 @@
+"""读取已归档的来源统计，并管理仅供桌面显示的账号标注。"""
+
+from collections import Counter  # 标准库计数器，用于统计只有文本的旧版归档。
+from contextlib import closing  # 标准库上下文工具，确保只读查询结束后释放数据库句柄。
+from dataclasses import dataclass  # 标准库数据类，用于比较两次刷新的显示结果。
+import json  # 标准库 JSON 模块，用于保存用户手动填写的名称。
+from pathlib import Path  # 标准库路径对象，用于定位归档数据库和标注文件。
+import sqlite3  # 标准库数据库模块，用于分组统计会话。
+
+from .archive_setup import read_exported_messages  # 项目归档兼容模块，解析只有合并文本的文件夹。
+from .source import normalize_account  # 项目账号校验函数，供界面与连接器共同使用。
+from .storage import ARCHIVE_NAME, SOURCE_LABELS, atomic_write  # 项目归档文件名、平台名和原子写入工具。
+
+
+@dataclass(frozen=True)
+class SourceSummary:
+    """一个平台的归档统计。空名称表示会话没有可用的账号标注。"""
+
+    source: str
+    accounts: tuple[tuple[str, int], ...]
+    manual_names: tuple[str, ...]
+
+    @property
+    def platform(self) -> str:
+        """优先使用内置平台名称，外部来源显示其配置的来源编号。"""
+        return SOURCE_LABELS.get(self.source, self.source.removeprefix("inbox:"))
+
+
+def _state_directory(output: Path) -> Path:
+    """定位归档状态目录，并拒绝跳转到其他位置的链接。"""
+    state = output / ".ai-plugin"
+    if output.is_symlink() or output.is_junction() or state.is_symlink() or state.is_junction():
+        raise OSError("共享文件夹及其状态目录必须是普通目录。")
+    return state
+
+
+def _manual_names(path: Path) -> dict[str, list[str]]:
+    """读取平台到账号别名的映射。新目录无标注时使用空映射。"""
+    if path.is_symlink() or path.is_junction():
+        raise OSError("账号标注文件必须是普通文件。")
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(256 * 1024 + 1)
+    except FileNotFoundError:
+        return {}
+    if len(data) > 256 * 1024:
+        raise ValueError("账号标注文件过大。")
+    content = json.loads(data)
+    if not isinstance(content, dict) or any(not isinstance(names, list) for names in content.values()):
+        raise ValueError("无法识别账号标注文件。")
+    return {source: [normalize_account(name) for name in names] for source, names in content.items()}
+
+
+def set_manual_names(output: Path, source: str, entry: str) -> None:
+    """更新指定来源的显示名称。逗号分隔多个账号，清空输入则删除该来源的手动标注。"""
+    path = _state_directory(output) / "accounts.json"
+    if entry.strip():
+        names = list(dict.fromkeys(normalize_account(value) for value in entry.replace("，", ",").split(",")))
+        if len(names) > 10:
+            raise ValueError("每个平台最多标注 10 个账号。")
+    else:
+        names = []
+    saved = _manual_names(path)
+    if names:
+        saved[source] = names
+    elif source in saved:
+        del saved[source]
+    else:
+        return
+    payload = json.dumps(saved, ensure_ascii=False, indent=2).encode("utf-8")
+    if len(payload) > 256 * 1024:
+        raise ValueError("账号标注文件过大。")
+    path.parent.mkdir(exist_ok=True)
+    atomic_write(path, (payload,))
+
+
+class SourceInventory:
+    """优先查询 SQLite 的来源与账号统计，并缓存单文件归档的解析结果。"""
+
+    def __init__(self) -> None:
+        """初始化空缓存，切换路径或文本更新时重新扫描。"""
+        self._text_signature: tuple[Path, int, int, int] | None = None
+        self._text_counts: dict[str, list[tuple[str, int]]] = {}
+
+    def read(self, output: Path) -> tuple[SourceSummary, ...]:
+        """返回指定文件夹中已经写入消息的平台；手动标注保留独立含义。"""
+        state = _state_directory(output)
+        counts = self._database_counts(state / "archive.sqlite3")
+        if not counts:
+            counts = self._portable_counts(output)
+        manual = _manual_names(state / "accounts.json")
+        return tuple(
+            SourceSummary(source, tuple(accounts), tuple(manual.get(source, ())))
+            for source, accounts in sorted(counts.items(), key=lambda item: SOURCE_LABELS.get(item[0], item[0]).casefold())
+        )
+
+    def _database_counts(self, path: Path) -> dict[str, list[tuple[str, int]]]:
+        """仅聚合有正文的会话。没有账号表的旧数据库会被视为账号未知。"""
+        if path.is_symlink() or path.is_junction():
+            raise OSError("归档数据库必须是普通文件。")
+        if not path.is_file():
+            return {}
+        counts: dict[str, list[tuple[str, int]]] = {}
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
+            db.execute("PRAGMA trusted_schema = OFF")
+            tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "conversation_accounts" in tables:
+                rows = db.execute("""
+                    SELECT c.source, coalesce(a.account, ''), count(*)
+                    FROM conversations AS c
+                    LEFT JOIN conversation_accounts AS a USING (source, conversation_id)
+                    WHERE c.message_count > 0
+                    GROUP BY c.source, coalesce(a.account, '')
+                    ORDER BY 1, 2
+                """)
+            else:
+                rows = db.execute("""
+                    SELECT source, '', count(*) FROM conversations WHERE message_count > 0 GROUP BY source
+                """)
+            for source, account, count in rows:
+                counts.setdefault(source, []).append((account, count))
+        return counts
+
+    def _portable_counts(self, output: Path) -> dict[str, list[tuple[str, int]]]:
+        """从已校验的共享文本统计去重后的会话编号，同一文件版本只解析一次。"""
+        path = output / ARCHIVE_NAME
+        try:
+            attributes = path.stat()
+            signature = (path, attributes.st_ino, attributes.st_size, attributes.st_mtime_ns)
+            if signature != self._text_signature:
+                sessions = {(source, identifier) for source, identifier, *_ in read_exported_messages(output)}
+                counts = Counter(source for source, _ in sessions)
+                self._text_counts = {source: [("", count)] for source, count in counts.items()}
+                self._text_signature = signature
+        except FileNotFoundError:
+            self._text_signature = None
+            self._text_counts = {}
+        return self._text_counts

@@ -131,6 +131,16 @@ class ArchiveStore:
                 )
                 """
             )
+            self.connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS conversation_accounts (
+                    source TEXT NOT NULL,
+                    conversation_id TEXT NOT NULL,
+                    account TEXT NOT NULL,
+                    PRIMARY KEY (source, conversation_id)
+                )
+                """
+            )
         except BaseException:
             self.connection.close()
             raise
@@ -151,6 +161,16 @@ class ArchiveStore:
                 history = self._saved_messages("imported_history", key)
                 messages = _merge_messages(history, transcript.messages) if history else transcript.messages
                 self._save_conversation(key, messages)
+                if transcript.account is not None:
+                    # 两个标注互相矛盾时保留空标记，避免把合并记录归到某个账号。
+                    self.connection.execute(
+                        """
+                        INSERT INTO conversation_accounts VALUES (?, ?, ?)
+                        ON CONFLICT (source, conversation_id) DO UPDATE SET account = ''
+                        WHERE conversation_accounts.account NOT IN ('', excluded.account)
+                        """,
+                        (*key, transcript.account),
+                    )
         return self.connection.total_changes != before
 
     def seed_history(self, sessions: dict[tuple[str, str], list[dict]]) -> None:
