@@ -1,15 +1,60 @@
 # AI-Plugin
 
-AI-Plugin 是 Windows 的本地 AI 聊天同步工具。选择一次归档文件夹，后台每秒检查已接入的来源，把可读取的聊天正文更新到同一个 `AI-ALL.txt`。文件内含目录、会话来源、发言者、时间和正文，供用户或其他 AI 作为历史资料读取。
+AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一次归档文件夹，后台每秒检查已接入的来源，把可读取的聊天正文更新到同一个 `AI-ALL.txt`。支持本地 stdio MCP 的 AI 客户端可以通过工具查找这份归档中的历史消息，随后调用时读取当时的最新记录。
 
 ## 安装
 
-1. 在 [Releases](https://github.com/ykljl/ai-plugin/releases/latest) 下载 `ai-plugin-0.1.0-windows-x64.zip`。
+1. 在 [Releases](https://github.com/ykljl/ai-plugin/releases/latest) 下载 Windows x64 ZIP。
 2. 将整个 ZIP 解压到准备长期保留的文件夹，打开其中的 `AI-Plugin.exe`。发行包已包含 Python 运行时及依赖。
 3. 选择聊天归档文件夹并启动同步。需要登录 Windows 后自动同步时，在界面中启用登录启动。
 4. 打开所选文件夹中的 `AI-ALL.txt`。其他 AI 只需读取或上传这一份文件。网页端上传的是当时的版本，读取新增消息时需要重新上传。
 
 归档是纯文本，保存已读取的用户和助手正文。请选择访问权限合适的文件夹。程序在本机读取和写入，原始记录保持只读。`.ai-plugin` 保存复原归档需要的数据库、同步状态以及外部连接器入口。停止或关闭单个 AI 后已保存的会话会保留。
+
+## 在 AI 软件中接入共享记忆
+
+先打开 v0.2.0 或更新版 `AI-Plugin.exe`，选择归档文件夹并保存一次。之后同一台 Windows 电脑上的客户端可以复用这个目录。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信，无需配置服务器网址。同步程序可以独立在后台接收新记录。
+
+### Codex 桌面客户端
+
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.2.0`，「稀疏路径」留空。
+2. 添加市场后安装 **AI-Plugin 共享记忆**，然后开一个新聊天。
+3. 可以直接问「在共享记忆里查我之前关于某个项目的记录」。插件提供 `search_shared_memory` 和 `shared_memory_status`。
+
+Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://learn.chatgpt.com/docs/developer-commands)
+
+```powershell
+codex plugin marketplace add ykljl/ai-plugin --ref v0.2.0
+codex plugin add ai-plugin@ai-plugin
+```
+
+### Claude Code
+
+在终端中添加同一个 GitHub 市场并安装插件，随后开始新会话。Windows 同步程序仍只需设置一次。 [Claude Code 市场说明](https://code.claude.com/docs/en/plugins/create-marketplace)
+
+```powershell
+claude plugin marketplace add ykljl/ai-plugin
+claude plugin install ai-plugin@ai-plugin
+```
+
+### 其他支持本地 MCP 的客户端
+
+在客户端的 MCP 设置里添加一个本地 stdio 服务。将下例的路径改成你解压后保留的 `AI-Plugin.exe` 路径。具体界面依客户端而异。 [MCP 本地传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+```json
+{
+  "mcpServers": {
+    "shared-memory": {
+      "command": "D:\\Apps\\AI-Plugin\\AI-Plugin.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+查询会返回选中的历史片段，客户端可将这些片段用于当前聊天。每次查询读取本机最新状态，AI 是否主动查询取决于客户端和当前任务。云端或网页客户端需要自身支持的连接方式才能访问本地记录。
+
+如果已有早期同步器持续写入兼容的 `AI-ALL.txt`，在新版窗口选择该文件所在目录并点击「仅保存设置」，即可通过 MCP 查阅原来的记录。
 
 ## 同步范围
 
@@ -21,7 +66,7 @@ AI-Plugin 是 Windows 的本地 AI 聊天同步工具。选择一次归档文件
 | Gemini CLI | 读取本机常见的会话 JSON 和 JSONL，回放同一会话里的消息修改与撤回事件。 |
 | 其他 AI | 通过下述本机 JSON 入口接入。产生的快照写入后，程序自动合并。 |
 
-云端和网页 AI 的自动采集取决于该客户端是否提供可访问的事件或者使用者安装的连接器。本版本的通用入口可由具备本地写权限的程序调用。更改或停用任一来源应在该客户端或外部连接器一侧处理。
+聊天自动采集依赖原应用可读取的日志或事件。加入本地 MCP 可查询共享记录。如果新 AI 也要写入记录，需要它提供受支持的日志格式，或由连接器把会话快照写入下述入口。
 
 开发参考。[Codex 日志实现](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/recorder.rs) · [Antigravity 聊天日志](https://antigravity.google/docs/hooks/) · [Claude Code 会话文件](https://code.claude.com/docs/en/how-claude-code-works) · [Gemini CLI 会话管理](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/session-management.md)
 
@@ -66,6 +111,9 @@ py -3.13 -B -m venv .venv
 | `ai_plugin/extra_sources.py` | 读取 Claude Code 与 Gemini CLI。 |
 | `ai_plugin/inbox.py` | 校验其他工具交给它的 JSON 快照。 |
 | `ai_plugin/storage.py` | 通过 SQLite 保存会话，再原子替换 `AI-ALL.txt`。 |
+| `ai_plugin/mcp.py`、`ai_plugin/stdio.py` | 响应本地 MCP 请求，读取实时归档并返回相关片段。 |
+| `ai_plugin/legacy_memory.py` | 只读解析兼容的旧版 `AI-ALL.txt`。 |
+| `.agents/plugins/marketplace.json`、`plugins/ai-plugin/` | 为 Codex 描述插件市场、读取工具和使用技能。 |
 
 可按连接器、运行循环、存储、发布全文的顺序读代码。连接器先将不同软件的原始记录转换为一套字段。程序使用来源与会话编号去重，再用临时文件一次替换合并稿。读取者在同步过程中可以打开同一个路径。
 

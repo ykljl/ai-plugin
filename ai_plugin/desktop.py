@@ -12,6 +12,8 @@ import tkinter as tk  # 标准库 GUI 模块，用于呈现目录选择和同步
 from tkinter import filedialog, messagebox, ttk  # 标准库界面组件，提供原生目录对话框和控件。
 
 from . import app  # 项目同步模块，负责读取来源并持续生成 AI-ALL.txt。
+from .mcp import serve  # 项目 MCP 服务，向其他 AI 提供只读的共享记忆搜索。
+from .stdio import mcp_streams  # 项目 Windows 管道适配，将客户端提供的管道作为 UTF-8 流。
 from .win_worker import (  # 项目 Windows 模块，提供后台控制和登录任务配置。
     WorkerControl,
     application_directory,
@@ -56,8 +58,12 @@ def _load_settings(path: Path) -> DesktopSettings | None:
 def _save_settings(path: Path, settings: DesktopSettings) -> None:
     """在同一目录完整写入 UTF-8 设置，再替换旧文件，避免启动时读取到半份设置。"""
     path.parent.mkdir(parents=True, exist_ok=True)
+    data_fields = {"output": str(settings.output), "start_at_login": settings.start_at_login}
+    if getattr(sys, "frozen", False):
+        # 保存用户实际放置 EXE 的位置。AI 客户端插件通过这个地址启动本地只读服务。
+        data_fields["app_executable"] = str(Path(sys.executable).resolve())
     data = json.dumps(
-        {"output": str(settings.output), "start_at_login": settings.start_at_login},
+        data_fields,
         ensure_ascii=False,
         indent=2,
     )
@@ -243,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--watch", type=Path, metavar="OUTPUT", help="持续同步指定目录")
     modes.add_argument("--once", type=Path, metavar="OUTPUT", help="同步一轮后退出")
+    modes.add_argument("--mcp", action="store_true", help="读取所选归档并提供本地 MCP 服务")
     modes.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--settings", type=Path, help="指定独立的设置文件位置")
     parser.add_argument("--source", metavar="NAME=PATH", action="append", help="指定独立的来源，可重复")
@@ -257,6 +264,13 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("--source 应采用 NAME=PATH 格式。")
             sources[name] = Path(path).resolve()
     try:
+        if args.mcp:
+            settings = _load_settings(settings_path)
+            if settings is None:
+                raise ValueError("请先在 AI-Plugin 中选择并保存归档文件夹。")
+            # STDIO 是客户端与程序间的私有管道。这个模式不打开窗口，也不会启动同步写入器。
+            with mcp_streams() as (reader, writer):
+                return serve(settings.output, reader, writer)
         if args.once is not None:
             return app.run(args.once.resolve(), once=True, sources=sources)
         if args.watch is not None:

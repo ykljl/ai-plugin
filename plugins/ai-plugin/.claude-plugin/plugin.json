@@ -1,0 +1,12 @@
+{
+  "name": "ai-plugin",
+  "version": "0.2.0",
+  "displayName": "AI-Plugin 共享记忆",
+  "description": "通过本地 MCP 读取 AI-Plugin 同步的历史聊天。",
+  "author": {
+    "name": "ykljl"
+  },
+  "homepage": "https://github.com/ykljl/ai-plugin",
+  "repository": "https://github.com/ykljl/ai-plugin",
+  "mcpServers": "./mcp.json"
+}

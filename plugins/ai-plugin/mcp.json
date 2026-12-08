@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "shared-memory": {
+      "type": "stdio",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$ErrorActionPreference='Stop'; try { if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw 'missing local application data' }; $settings=Join-Path $env:LOCALAPPDATA 'AI-Plugin\\settings.json'; $config=Get-Content -LiteralPath $settings -Raw -Encoding UTF8 | ConvertFrom-Json; $path=$config.app_executable; if ($path -isnot [string] -or $path -notmatch '^[A-Za-z]:[\\\\/]') { throw 'invalid executable path' }; $program=Get-Item -LiteralPath $path -Force; if ($program -isnot [IO.FileInfo] -or $program.Name -ine 'AI-Plugin.exe' -or ($program.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid executable file' }; $info=New-Object System.Diagnostics.ProcessStartInfo; $info.FileName=$program.FullName; $info.Arguments='--mcp'; $info.WorkingDirectory=$program.DirectoryName; $info.UseShellExecute=$false; $child=[System.Diagnostics.Process]::Start($info); try { $child.WaitForExit(); exit $child.ExitCode } finally { $child.Dispose() } } catch { [Console]::Error.WriteLine('AI-Plugin MCP could not start. Open the latest Windows AI-Plugin.exe and save the archive folder first.'); exit 1 }"
+      ]
+    }
+  }
+}

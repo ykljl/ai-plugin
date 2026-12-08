@@ -5,12 +5,14 @@ from pathlib import Path  # 标准库路径类型，接受 Windows 路径。
 import sqlite3  # 标准库数据库模块，识别本地状态文件的启动错误。
 
 from .app import report_error, run  # 项目运行模块，执行同步并输出失败状态。
+from .mcp import serve  # 项目 MCP 服务，向本地 AI 提供只读记忆查询。
+from .stdio import mcp_streams  # 项目管道模块，将客户端提供的标准输入输出统一成 UTF-8。
 
 
 def main() -> int:
     """运行一次同步或持续同步，返回供调用方检查的进程退出码。"""
     parser = argparse.ArgumentParser(description="将多个本机 AI 的聊天实时归档为一份文本。")
-    parser.add_argument("mode", choices=("once", "watch"), help="扫描一次或保持运行")
+    parser.add_argument("mode", choices=("once", "watch", "mcp"), help="扫描一次、持续同步或提供只读 MCP")
     parser.add_argument("--output", type=Path, required=True, help="归档文件夹")
     parser.add_argument("--source", action="append", metavar="名称=目录", help="只读取显式指定的来源，可多次指定")
     args = parser.parse_args()
@@ -25,6 +27,9 @@ def main() -> int:
             sources[name] = Path(directory)
 
     try:
+        if args.mode == "mcp":
+            with mcp_streams() as (reader, writer):
+                return serve(args.output, reader, writer)
         return run(args.output, once=args.mode == "once", sources=sources)
     except KeyboardInterrupt:
         return 0

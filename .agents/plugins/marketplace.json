@@ -1,0 +1,20 @@
+{
+  "name": "ai-plugin",
+  "interface": {
+    "displayName": "AI-Plugin 共享记忆"
+  },
+  "plugins": [
+    {
+      "name": "ai-plugin",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ai-plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

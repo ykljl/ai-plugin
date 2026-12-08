@@ -1,0 +1,14 @@
+{
+  "name": "ai-plugin",
+  "description": "在 Windows 上按需查阅 AI-Plugin 同步的本机聊天历史。",
+  "owner": {
+    "name": "ykljl"
+  },
+  "plugins": [
+    {
+      "name": "ai-plugin",
+      "description": "按需检索跨 AI 聊天历史。",
+      "source": "./plugins/ai-plugin"
+    }
+  ]
+}

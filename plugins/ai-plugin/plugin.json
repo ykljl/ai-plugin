@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ai-plugin",
+  "version": "0.2.0",
+  "description": "通过本地 MCP 按需读取 AI-Plugin 的跨 AI 聊天归档。",
+  "author": {
+    "name": "ykljl"
+  },
+  "homepage": "https://github.com/ykljl/ai-plugin",
+  "repository": "https://github.com/ykljl/ai-plugin",
+  "keywords": [
+    "memory",
+    "chat-history",
+    "local"
+  ],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "AI-Plugin 共享记忆",
+        "shortDescription": "读取本机同步的跨 AI 聊天历史。",
+        "longDescription": "按需从用户在 Windows 版 AI-Plugin 中选择的归档文件夹检索聊天历史。",
+        "developerName": "ykljl",
+        "category": "Productivity",
+        "capabilities": [
+          "Read"
+        ],
+        "websiteURL": "https://github.com/ykljl/ai-plugin"
+      }
+    }
+  }
+}
