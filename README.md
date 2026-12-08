@@ -1,15 +1,19 @@
-# AI-Plugin
+# MemoryHub
 
-AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一次归档文件夹，后台每秒检查已接入的来源，把可读取的聊天正文更新到同一个 `AI-ALL.txt`。支持本地 stdio MCP 的 AI 客户端可以通过工具查找这份归档中的历史消息，随后调用时读取当时的最新记录。
+MemoryHub 原名 AI-Plugin。已有共享归档和已安装插件的标识可继续使用。
+
+MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一次归档文件夹，后台每秒检查已接入的来源，把可读取的聊天正文更新到同一个 `AI-ALL.txt`。支持本地 stdio MCP 的 AI 客户端可以通过工具查找这份归档中的历史消息，随后调用时读取当时的最新记录。
 
 ## 安装独立 Windows 程序
 
-1. 在 [Releases](https://github.com/ykljl/ai-plugin/releases/latest) 下载 Windows x64 ZIP。
-2. 将整个 ZIP 解压到准备长期保留的文件夹，打开其中的 `AI-Plugin.exe`。发行包已包含 Python 运行时及依赖。
+1. 在 [Releases](https://github.com/ykljl/memoryhub/releases/latest) 下载 Windows x64 ZIP。
+2. 将整个 ZIP 解压到准备长期保留的文件夹，打开其中的 `MemoryHub.exe`。发行包已包含 Python 运行时及依赖。
 3. 选择共享文件夹。程序检测已有记录，再询问是否导入本机聊天并开始同步。需要登录 Windows 后自动同步时，在界面中启用登录启动。
 4. 打开所选文件夹中的 `AI-ALL.txt`。其他 AI 只需读取或上传这一份文件。网页端上传的是当时的版本，读取新增消息时需要重新上传。
 
 归档是纯文本，保存已读取的用户和助手正文。请选择访问权限合适的文件夹。程序在本机读取和写入，原始记录保持只读。`.ai-plugin` 保存复原归档需要的数据库、同步状态以及外部连接器入口。停止或关闭单个 AI 后已保存的会话会保留。
+
+从 AI-Plugin 升级时，用新版窗口读取现有共享设置。如果旧版后台正在运行，依次点击「停止同步」和「保存并启动」。手动配置了 MCP 的客户端可从新版窗口重新复制配置，以更新程序路径。
 
 ## 查看已共享的平台和账号
 
@@ -29,26 +33,26 @@ AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 ## 在 AI 软件中接入共享记忆
 
-先打开 v0.6.0 或更新版 `AI-Plugin.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
+先打开 v0.7.0 或更新版 `MemoryHub.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
 
 ### Codex 桌面客户端
 
-1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.6.0`，「稀疏路径」留空。
-2. 安装或更新 **AI-Plugin 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/memoryhub`，「Git 引用」填 `v0.7.0`，「稀疏路径」留空。
+2. 安装或更新 **MemoryHub 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 3. 也可以开启插件安装后的设置引导，或在聊天中输入「打开共享文件夹设置」。在本机窗口确认后，再使用「在共享记忆里查我之前关于某个项目的记录」查询历史。
 
 Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://learn.chatgpt.com/docs/developer-commands)
 
-如果已经把 `ai-plugin` 市场固定到旧版本，先在市场列表移除那条旧来源，再添加下方的版本。也可以先执行 `codex plugin marketplace remove ai-plugin`。
+如果已经把 `ai-plugin` 市场固定到旧版，先移除原市场来源，再用新仓库地址添加。原市场和插件的内部标识仍是 `ai-plugin`，因此下方的安装标识与之前相同。
 
 ```powershell
-codex plugin marketplace add ykljl/ai-plugin --ref v0.6.0
+codex plugin marketplace add ykljl/memoryhub --ref v0.7.0
 codex plugin add ai-plugin@ai-plugin
 ```
 
 ### 选择目录后会发生什么
 
-- **发现已有 AI-Plugin 归档**时，界面显示会话和消息数量，并询问是否导入本机聊天、与已有记录合并，再开始同步。
+- **发现已有 MemoryHub 归档**时，界面显示会话和消息数量，并询问是否导入本机聊天、与已有记录合并，再开始同步。
 - **未发现共享归档**时，界面询问是否导入本机已识别的聊天，在该目录建立归档并开始同步。
 - 取消时保留之前选定的文件夹。旧格式的归档会在迁移前备份。如果检测到旧同步器正在写这个文件夹，可以选择「仅连接已有归档」继续读取。
 
@@ -57,7 +61,7 @@ codex plugin add ai-plugin@ai-plugin
 在终端中添加同一个 GitHub 市场并安装插件，随后开始新会话。Windows 同步程序仍只需设置一次。 [Claude Code 市场说明](https://code.claude.com/docs/en/plugins/create-marketplace)
 
 ```powershell
-claude plugin marketplace add ykljl/ai-plugin
+claude plugin marketplace add ykljl/memoryhub
 claude plugin install ai-plugin@ai-plugin
 ```
 
@@ -65,13 +69,13 @@ claude plugin install ai-plugin@ai-plugin
 
 在独立程序设置共享文件夹后，点击「复制 MCP 配置」，将生成的 JSON 粘贴到支持本地 stdio 的 AI 客户端设置。配置已经包含本机程序和设置文件的绝对路径。客户端再次查询时会使用程序最后保存的共享文件夹。
 
-手动配置时，可将下例的路径改成你解压后保留的 `AI-Plugin.exe` 路径。具体界面依客户端而异。 [MCP 本地传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+手动配置时，可将下例的路径改成你解压后保留的 `MemoryHub.exe` 路径。具体界面依客户端而异。 [MCP 本地传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 ```json
 {
   "mcpServers": {
     "shared-memory": {
-      "command": "D:\\Apps\\AI-Plugin\\AI-Plugin.exe",
+      "command": "D:\\Apps\\MemoryHub\\MemoryHub.exe",
       "args": ["--mcp"]
     }
   }
@@ -127,6 +131,33 @@ py -3.13 -B -m venv .venv
 ```
 
 按 `Ctrl+C` 停止命令行后台同步。将 `watch` 改为 `once` 可立即扫描一轮。命令行也可以通过 `--source 名称=路径` 选择特定来源，例如 `--source 'codex=D:\某个Codex数据目录'`。
+
+## 发布 Windows 版本
+
+源代码由 Git 管理，每次发布用 `vX.Y.Z` 标签对应一个提交。Windows ZIP 与 SHA-256 校验文件一起上传到 GitHub Releases。本地也按同一个版本号保留发行包。 [SemVer 版本规范](https://semver.org/spec/v2.0.0.html) · [GitHub Releases 文档](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+
+```text
+dist/
+├── v0.6.0/
+│   ├── ai-plugin-0.6.0-windows-x64.zip
+│   └── SHA256SUMS.txt
+└── v0.7.0/
+    ├── memoryhub-0.7.0-windows-x64.zip
+    └── SHA256SUMS.txt
+```
+
+1. 更新 `ai_plugin/__init__.py`、`pyproject.toml` 和两个插件清单中的版本，并在 `CHANGELOG.md` 记录用户可见的改动。修复可用补丁号，例如 `0.7.1`。兼容新功能可用次版本号，例如 `0.8.0`。预发行版本可用 `0.8.0-beta.1`。
+2. 在 PowerShell 执行下面的检查和打包命令。构建脚本核对版本声明，再将成品放入 `dist/vX.Y.Z/`。已经存在的版本目录会受到保护。
+
+   ```powershell
+   py -3.13 -B -m unittest discover -s tests -v
+   .\packaging\build-windows.ps1
+   ```
+
+3. 给当前提交打同版本的 Git 标签。创建 GitHub Release 草稿，上传本地的 ZIP 和 `SHA256SUMS.txt`，核对安装包后发布。预发行版本在 GitHub 标记为 pre-release。下一次修改使用新版本号，方便追踪、复现与回退。
+4. 下载后可在 PowerShell 运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\memoryhub-0.7.0-windows-x64.zip`，将输出与 `SHA256SUMS.txt` 比较。
+
+打包脚本将依赖、构建缓存和临时文件放进项目的 `.build/`。`dist/` 与 `.build/` 都由 Git 忽略。历史发行包保留当时的名称，方便对照原 Release 和原始校验值。
 
 ## 学习与验证
 

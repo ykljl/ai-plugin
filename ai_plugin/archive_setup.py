@@ -56,7 +56,7 @@ def _ordinary(path: Path, *, directory: bool = False) -> bool:
 
 
 def _database_check(path: Path) -> tuple[int, int] | None:
-    """验证现有 AI-Plugin 会话表，读取数量时不建库也不建立 WAL 辅助文件。"""
+    """验证现有 MemoryHub 会话表，读取数量时不建库也不建立 WAL 辅助文件。"""
     if not _ordinary(path):
         return None
     with path.open("rb") as handle:
@@ -155,7 +155,7 @@ def _parse_text(data: bytes, head: str) -> _Sessions:
     if head == ARCHIVE_HEADER:
         return _parse_current(data)
     if head != _LEGACY_HEADER:
-        raise ValueError("文件没有可识别的 AI-Plugin 标题。")
+        raise ValueError("文件没有可识别的 MemoryHub 标题。")
     messages = defaultdict(list)
     for source, identifier, role, date, text in parse_legacy(data):
         messages[source, identifier].append({"role": role, "text": text, "created_at": date, "step_index": None})
@@ -243,7 +243,7 @@ def prepare_confirmed(output: Path) -> FolderInspection:
         state = output / _STATE_NAME
         _ordinary(state, directory=True)
         state.mkdir(exist_ok=True)
-        with _byte_lock(state / "sync.lock", OSError, "已有 AI-Plugin 同步进程在使用此目录。"):
+        with _byte_lock(state / "sync.lock", OSError, "已有 MemoryHub 同步进程在使用此目录。"):
             # 等待两个写锁以后再读一次，防止预览与实际导入的文件版本不同。
             inspection, data, sessions = _inspect(output)
             if inspection.kind != "legacy":

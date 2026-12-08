@@ -15,7 +15,8 @@ def register_desktop(settings_path: Path) -> None:
     if not getattr(sys, "frozen", False):
         return
     executable = Path(sys.executable).resolve()
-    target = settings_path.with_name("runtime.json")
+    # 新版插件优先读取新登记。旧版插件继续读取原来的登记，仍能启动原有 EXE。
+    target = settings_path.with_name("memoryhub-runtime.json")
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps({"app_executable": str(executable)}, ensure_ascii=False) + "\n").encode("utf-8")
     atomic_write(target, (payload,))

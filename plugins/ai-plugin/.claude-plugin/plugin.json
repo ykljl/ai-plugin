@@ -1,12 +1,12 @@
 {
   "name": "ai-plugin",
-  "version": "0.6.0",
-  "displayName": "AI-Plugin 共享记忆",
+  "version": "0.7.0",
+  "displayName": "MemoryHub 共享记忆",
   "description": "在 Windows 设置共享文件夹，并通过本地 MCP 检索聊天记录。",
   "author": {
     "name": "ykljl"
   },
-  "homepage": "https://github.com/ykljl/ai-plugin",
-  "repository": "https://github.com/ykljl/ai-plugin",
+  "homepage": "https://github.com/ykljl/memoryhub",
+  "repository": "https://github.com/ykljl/memoryhub",
   "mcpServers": "./mcp.json"
 }

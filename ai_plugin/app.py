@@ -56,7 +56,7 @@ def _directory_lock(path: Path):
         try:
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as error:
-            raise OSError("所选目录已有一个 AI-Plugin 同步进程。") from error
+            raise OSError("所选目录已有一个 MemoryHub 同步进程。") from error
         # 关闭文件句柄时由 Windows 释放锁，退出进程后也能重新启动。
         yield
 

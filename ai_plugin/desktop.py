@@ -39,6 +39,7 @@ class DesktopSettings:
 def _default_settings_path() -> Path:
     """返回当前用户的设置路径，用户选择的聊天文件夹内只保存归档数据。"""
     user_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    # 沿用原有设置路径，与升级前的同步进程和登录任务共享同一份设置。
     return user_data / "AI-Plugin" / "settings.json"
 
 
@@ -54,7 +55,7 @@ def _load_settings(path: Path) -> DesktopSettings | None:
         or not settings["output"]
         or not isinstance(settings.get("start_at_login"), bool)
     ):
-        raise ValueError("无法识别 AI-Plugin 设置文件。")
+        raise ValueError("无法识别 MemoryHub 设置文件。")
     output = Path(settings["output"])
     if not output.is_absolute():
         raise ValueError("设置中的归档位置必须是绝对路径。")
@@ -108,7 +109,7 @@ class DesktopWindow:
         self.source_rows: dict[str, SourceSummary] = {}
         self.inventory_view: tuple[Path | None, tuple[SourceSummary, ...], str] | None = None
 
-        root.title("AI-Plugin · 共享文件夹")
+        root.title("MemoryHub · 共享文件夹")
         root.minsize(640, 500)
         panel = ttk.Frame(root, padding=22)
         panel.grid(sticky="nsew")
@@ -320,7 +321,7 @@ class DesktopWindow:
     def _confirm_existing(self, output: Path, prompt: str) -> None:
         """在用户同意后连接已有归档，此模式关闭本程序的登录同步。"""
         if self.control.running():
-            prompt += "\n\n确认后会停止 AI-Plugin 当前的同步。"
+            prompt += "\n\n确认后会停止 MemoryHub 当前的同步。"
         if messagebox.askyesno("仅连接已有归档", f"{output}\n\n{prompt}", default=messagebox.NO, parent=self.root):
             self._switch_to(DesktopSettings(output), start_sync=False)
 
@@ -492,7 +493,7 @@ def _run_gui(settings_path: Path, *, choose_folder: bool = False) -> int:
     try:
         window = DesktopWindow(root, settings_path)
     except (OSError, ValueError) as error:
-        messagebox.showerror("读取 AI-Plugin 设置失败", str(error), parent=root)
+        messagebox.showerror("读取 MemoryHub 设置失败", str(error), parent=root)
         root.destroy()
         return 2
     if choose_folder:
@@ -511,7 +512,7 @@ def _worker(output: Path, settings_path: Path, sources: dict[str, Path] | None) 
 
 def main(argv: list[str] | None = None) -> int:
     """解析启动模式，默认进入图形设置界面。"""
-    parser = argparse.ArgumentParser(description="AI-Plugin Windows 桌面启动器")
+    parser = argparse.ArgumentParser(description="MemoryHub Windows 桌面启动器")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--watch", type=Path, metavar="OUTPUT", help="持续同步指定目录")
     modes.add_argument("--once", type=Path, metavar="OUTPUT", help="同步一轮后退出")

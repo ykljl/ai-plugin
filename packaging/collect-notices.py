@@ -51,7 +51,7 @@ def collect(bundle: Path) -> None:
     cp_version = f"{versions.major}.{versions.minor}.{versions.micro}"
     # 清单提供名称、版本和出处，授权正文仍由以上单独的文件完整提供。
     summary = (
-        "AI-Plugin third-party notices\n\n"
+        "MemoryHub third-party notices\n\n"
         f"CPython {cp_version}: CPython-LICENSE.txt\n"
         "The CPython notice also identifies Microsoft Distributable Code.\n"
         f"PyInstaller {distribution('pyinstaller').version}: PyInstaller-COPYING.txt, "

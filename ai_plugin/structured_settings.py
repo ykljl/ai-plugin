@@ -79,7 +79,7 @@ def settings_result(name: str, args: dict, open_setup: Callable[[], None]) -> di
         try:
             open_setup()
         except (OSError, ValueError):
-            message = "暂时无法打开设置窗口。请先运行新版 AI-Plugin，再重试。"
+            message = "暂时无法打开设置窗口。请先运行新版 MemoryHub，再重试。"
         else:
             return {"content": [{"type": "text", "text": "已打开 Windows 设置窗口，请选择文件夹并确认是否导入和同步。"}]}
     else:

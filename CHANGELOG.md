@@ -1,0 +1,31 @@
+# 更新日志
+
+## [0.7.0](https://github.com/ykljl/memoryhub/releases/tag/v0.7.0)
+
+- 项目改名为 MemoryHub。新版 Windows 入口是 `MemoryHub.exe`，并继续使用已有归档、账号标注和同步设置。
+- Windows 发行包和 SHA-256 校验文件按版本归档。打包前核对 Python 元数据和插件清单的版本。
+- Codex 与 Claude Code 插件显示 MemoryHub，保留已有插件标识。
+
+## [0.6.0](https://github.com/ykljl/memoryhub/releases/tag/v0.6.0)
+
+- 在 Windows 窗口显示归档平台、账号标注和各账号的会话数。
+
+## [0.5.0](https://github.com/ykljl/memoryhub/releases/tag/v0.5.0)
+
+- 将个人风格档案同步到便携归档，支持通过本地 MCP 读取。
+
+## [0.4.0](https://github.com/ykljl/memoryhub/releases/tag/v0.4.0)
+
+- 从 Windows 窗口复制本地 MCP 配置。
+
+## [0.3.0](https://github.com/ykljl/memoryhub/releases/tag/v0.3.0)
+
+- 支持设置共享文件夹、检测原有归档，并在确认后合并聊天。
+
+## [0.2.0](https://github.com/ykljl/memoryhub/releases/tag/v0.2.0)
+
+- 提供本地 MCP 服务以及 Codex、Claude Code 的插件入口。
+
+## [0.1.0](https://github.com/ykljl/memoryhub/releases/tag/v0.1.0)
+
+- 发布首个 Windows 独立同步程序。

@@ -160,7 +160,7 @@ def _startup_xml(sid: str, command: list[str], working_directory: Path) -> bytes
     """生成当前用户登录时执行的任务定义，路径用 XML 和 Windows 参数规则转义。"""
     task = ET.Element("Task", {"version": "1.4", "xmlns": _TASK_NAMESPACE})
     registration = ET.SubElement(task, "RegistrationInfo")
-    ET.SubElement(registration, "Description").text = "AI-Plugin chat archive sync"
+    ET.SubElement(registration, "Description").text = "MemoryHub chat archive sync"
     triggers = ET.SubElement(task, "Triggers")
     logon = ET.SubElement(triggers, "LogonTrigger")
     ET.SubElement(logon, "Enabled").text = "true"

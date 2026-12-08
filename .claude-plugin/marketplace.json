@@ -1,6 +1,6 @@
 {
   "name": "ai-plugin",
-  "description": "在 Windows 上按需查阅 AI-Plugin 同步的本机聊天历史。",
+  "description": "在 Windows 上按需查阅 MemoryHub 同步的本机聊天历史。",
   "owner": {
     "name": "ykljl"
   },

@@ -1,7 +1,7 @@
 {
   "name": "ai-plugin",
   "interface": {
-    "displayName": "AI-Plugin 共享记忆"
+    "displayName": "MemoryHub 共享记忆"
   },
   "plugins": [
     {
