@@ -6,6 +6,7 @@ import sqlite3  # 标准库数据库模块，捕获同步事务期间的短暂�
 import tkinter as tk  # 标准库 GUI 模块，用于创建详情窗口及只读正文控件。
 from tkinter import ttk  # 标准库 Windows 控件，用于项目列表、筛选和分隔栏。
 
+from .project_catalog import projects_for_platform  # 项目目录读取器，补全没有聊天的项目。
 from .conversation_browser import ConversationBrowser, SessionPreview  # 项目归档查询模块。
 
 
@@ -24,6 +25,7 @@ class PlatformWindow:
         self.browser = ConversationBrowser(output, source)
         self.sessions: tuple[SessionPreview, ...] | None = None
         self.projects: dict[str, str | None] = {}
+        self.catalog: dict[str, str] = {}
         self.visible_sessions: dict[str, SessionPreview] = {}
         self.shown: SessionPreview | None = None
         self.failed = False
@@ -130,10 +132,12 @@ class PlatformWindow:
     def refresh(self) -> None:
         """更新后台新增的聊天，临时数据库写锁解除后继续刷新。"""
         try:
+            catalog = {project.key: project.name for project in projects_for_platform(self.browser.output, self.browser.source)}
             revision = self.browser.revision()
-            if revision != self.revision or self.failed:
+            if revision != self.revision or self.failed or catalog != self.catalog:
                 sessions = self.browser.sessions()
-                refresh_rows = sessions != self.sessions or self.failed
+                refresh_rows = sessions != self.sessions or self.failed or catalog != self.catalog
+                self.catalog = catalog
                 self.revision = revision
                 self.failed = False
                 if refresh_rows:
@@ -152,7 +156,7 @@ class PlatformWindow:
         selection = self.project_table.selection()
         current = self.projects.get(selection[0]) if selection else _ALL_PROJECTS
         self.project_table.delete(*self.project_table.get_children())
-        counts: Counter[str] = Counter()
+        counts: Counter[str] = Counter(dict.fromkeys(self.catalog, 0))
         for session in self.sessions or ():
             counts[session.project] += session.count
         self.projects = {"all": _ALL_PROJECTS}
@@ -161,7 +165,9 @@ class PlatformWindow:
         rankings = sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))
         for index, (project, count) in enumerate(rankings, 1):
             row = f"project-{index}"
-            label = (PureWindowsPath(project).name or project) if project else "未识别项目"
+            label = self.catalog.get(project)
+            if not label:
+                label = (PureWindowsPath(project).name or project) if project else "未识别项目"
             self.projects[row] = project
             self.project_table.insert("", "end", iid=row, text=f"{index}. {label}", values=(count,))
             if project == current:
@@ -210,7 +216,7 @@ class PlatformWindow:
             self.session_table.insert("", "end", iid=row, values=(
                 item.title or item.identifier, "、".join(item.models) or _UNKNOWN_MODEL, item.local_time, item.count,
             ))
-            if previous and item.identifier == previous.identifier:
+            if previous and (item.source, item.identifier) == (previous.source, previous.identifier):
                 next_row = row
         if sessions:
             self.session_table.selection_set(next_row or "session-0")
@@ -238,7 +244,7 @@ class PlatformWindow:
         if item == self.shown and not force:
             return
         try:
-            messages = self.browser.messages(item.identifier) if item else []
+            messages = self.browser.messages(item.identifier, item.source) if item else []
         except (OSError, ValueError, RecursionError, sqlite3.Error):
             self.failed = True
             self.note.set("暂时无法读取聊天正文，将自动重试。")

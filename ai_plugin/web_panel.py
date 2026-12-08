@@ -15,6 +15,7 @@ from . import app  # 项目同步与索引入口。
 from .archive_setup import inspect_folder, prepare_confirmed  # 项目目录验证与已有归档合并入口。
 from .conversation_browser import ConversationBrowser  # 项目只读浏览接口。
 from .desktop import DesktopSettings, _load_settings, persist_desktop_settings  # 项目两套窗口共用的 Windows 设置。
+from .project_catalog import projects_for_platform  # 项目目录读取器，提供尚未归档会话的项目。
 from .setup_bridge import mcp_client_config  # 项目 MCP 配置生成器。
 from .source_inventory import SourceInventory, observed_sources, set_manual_names, sync_state  # 项目平台和账号接口。
 from .style_profile import editable_style  # 项目个人风格路径准备工具。
@@ -95,12 +96,18 @@ class PanelApi:
                 for row in self._browser(source).sessions()
             ]
 
-    def messages(self, source: str, identifier: str, offset: int) -> dict:
+    def projects(self, source: str) -> list[dict]:
+        """列出平台已知项目，避免缺省为仅显示有会话的工作区。"""
+        with self._lock:
+            self._browser(source)
+            return [asdict(project) for project in projects_for_platform(self._output(), source)]
+
+    def messages(self, source: str, identifier: str, offset: int, origin: str | None = None) -> dict:
         """读取选中会话的一页只读正文，减少长会话占用的窗口进程内存。"""
         if type(offset) is not int or offset < 0:
             raise ValueError("无效的消息页。")
         with self._lock:
-            rows = self._browser(source).messages(identifier)
+            rows = self._browser(source).messages(identifier, origin)
             return {"total": len(rows), "items": rows[offset:offset + 60]}
 
     def propose(self, mode: str) -> dict | None:

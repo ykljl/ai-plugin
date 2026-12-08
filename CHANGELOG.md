@@ -1,5 +1,11 @@
 # 更新日志
 
+## [0.10.0](https://github.com/ykljl/memoryhub/releases/tag/v0.10.0)
+
+- 按平台汇总 Antigravity 的桌面端、IDE 与命令行入口，ChatGPT 与 Codex 各自有一行。
+- 项目清单独立于会话索引，可浏览暂无归档聊天的项目。Antigravity 按项目编号关联并显示原项目名。
+- 修复会话标题为空时显示内部编号的问题，优先展示原生标题或首条用户消息，并修复可逆的中文乱码。
+
 ## [0.9.0](https://github.com/ykljl/memoryhub/releases/tag/v0.9.0)
 
 - Windows 面板使用 Edge WebView2。账号格显示编辑入口，点击外部或按 Enter 保存，Esc 取消。

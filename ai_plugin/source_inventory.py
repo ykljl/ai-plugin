@@ -8,6 +8,7 @@ from pathlib import Path  # 标准库路径对象，用于定位归档数据库�
 import sqlite3  # 标准库数据库模块，用于分组统计会话。
 
 from .archive_setup import read_exported_messages  # 项目归档兼容模块，解析只有合并文本的文件夹。
+from .platforms import PLATFORM_LABELS, platform_source  # 项目平台映射，用于聚合桌面版、IDE 与 CLI。
 from .source import normalize_account  # 项目账号校验函数，供界面与连接器共同使用。
 from .storage import ARCHIVE_NAME, SOURCE_LABELS, atomic_write  # 项目归档文件名、平台名和原子写入工具。
 
@@ -22,7 +23,7 @@ def observed_sources(output: Path) -> set[str]:
     if not isinstance(report, dict) or report.get("watching") is not True:
         return set()
     observed = report.get("observed_sources", [])
-    return {name for name in observed if isinstance(name, str)} if isinstance(observed, list) else set()
+    return {platform_source(name) for name in observed if isinstance(name, str)} if isinstance(observed, list) else set()
 
 
 def sync_state(running: bool, has_archive: bool) -> str:
@@ -43,7 +44,7 @@ class SourceSummary:
     @property
     def platform(self) -> str:
         """优先使用内置平台名称，外部来源显示其配置的来源编号。"""
-        return SOURCE_LABELS.get(self.source, self.source.removeprefix("inbox:"))
+        return PLATFORM_LABELS.get(self.source, SOURCE_LABELS.get(self.source, self.source.removeprefix("inbox:")))
 
 
 def _state_directory(output: Path) -> Path:
@@ -74,6 +75,7 @@ def _manual_names(path: Path) -> dict[str, list[str]]:
 def set_manual_names(output: Path, source: str, entry: str) -> None:
     """更新指定来源的显示名称。逗号分隔多个账号，清空输入则删除该来源的手动标注。"""
     path = _state_directory(output) / "accounts.json"
+    source = platform_source(source)
     if entry.strip():
         names = list(dict.fromkeys(normalize_account(value) for value in entry.replace("，", ",").split(",")))
         if len(names) > 10:
@@ -81,12 +83,16 @@ def set_manual_names(output: Path, source: str, entry: str) -> None:
     else:
         names = []
     saved = _manual_names(path)
+    # 编辑合并的平台时，把旧版各入口的标签一起折叠，清空也能删除旧标签。
+    legacy_keys = [key for key in saved if key != source and platform_source(key) == source]
+    for key in legacy_keys:
+        del saved[key]
     if names:
         saved[source] = names
-    elif source in saved:
-        del saved[source]
     else:
-        return
+        previous = saved.pop(source, None)
+        if previous is None and not legacy_keys:
+            return
     payload = json.dumps(saved, ensure_ascii=False, indent=2).encode("utf-8")
     if len(payload) > 256 * 1024:
         raise ValueError("账号标注文件过大。")
@@ -110,14 +116,21 @@ class SourceInventory:
             state = _state_directory(output)
             counts = self._database_counts(state / "archive.sqlite3") or self._portable_counts(output)
             manual = _manual_names(state / "accounts.json")
-        summaries = {
-            source: SourceSummary(source, tuple(accounts), tuple(manual.get(source, ())))
-            for source, accounts in sorted(counts.items(), key=lambda item: SOURCE_LABELS.get(item[0], item[0]).casefold())
-        }
+        folded_counts: dict[str, Counter] = {}
+        for source, accounts in counts.items():
+            folded_counts.setdefault(platform_source(source), Counter()).update(dict(accounts))
+        folded_names: dict[str, list[str]] = {}
+        for source, names in manual.items():
+            folded_names.setdefault(platform_source(source), []).extend(names)
+        order = list(folded_counts)
         if include_unaggregated:
-            for source in dict.fromkeys((*SOURCE_LABELS, *manual)):
-                summaries.setdefault(source, SourceSummary(source, (), tuple(manual.get(source, ()))))
-        return tuple(summaries.values())
+            order.extend(platform_source(source) for source in (*SOURCE_LABELS, *PLATFORM_LABELS, *manual))
+        summaries = (
+            SourceSummary(source, tuple(sorted(folded_counts.get(source, {}).items())),
+                          tuple(dict.fromkeys(folded_names.get(source, ()))))
+            for source in dict.fromkeys(order)
+        )
+        return tuple(sorted(summaries, key=lambda item: item.platform.casefold()))
 
     def _database_counts(self, path: Path) -> dict[str, list[tuple[str, int]]]:
         """仅聚合有正文的会话。没有账号表的旧数据库会被视为账号未知。"""

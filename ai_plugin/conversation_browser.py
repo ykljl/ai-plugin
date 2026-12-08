@@ -9,7 +9,8 @@ from pathlib import Path  # 标准库路径类型，用于定位同一共享目�
 import sqlite3  # 标准库 SQLite 接口，用于只读取一个平台或会话。
 
 from .archive_setup import read_exported_messages  # 项目归档解析器，支持只有 AI-ALL.txt 的目录。
-from .source import metadata_label  # 项目显示字段整理函数，压缩多行标题。
+from .platforms import member_sources  # 项目来源映射，用于按同一平台读取多个入口。
+from .source import conversation_title  # 项目显示字段整理函数，压缩多行标题。
 from .source_inventory import _state_directory  # 项目归档目录安全检查，拒绝链接跳转。
 from .storage import ARCHIVE_NAME, timestamp  # 项目归档名称和统一排序时间。
 
@@ -24,6 +25,7 @@ class SessionPreview:
     models: tuple[str, ...]
     latest: str
     count: int
+    source: str = ""
 
     @property
     def local_time(self) -> str:
@@ -47,8 +49,10 @@ class ConversationBrowser:
         """固定归档目录和平台，在窗口实例内缓存单文件归档。"""
         self.output = output
         self.source = source
+        self.sources = member_sources(source)
+        self._parameters = ", ".join("?" for _ in self.sources)
         self._signature: tuple[int, int, int] | None = None
-        self._cached: dict[str, list[dict]] = {}
+        self._cached: dict[tuple[str, str], list[dict]] = {}
 
     def revision(self) -> tuple:
         """返回归档文件的版本戳，包含可能存在的 SQLite WAL 以识别正文修改。"""
@@ -78,7 +82,7 @@ class ConversationBrowser:
             raise
         return db
 
-    def _text_sessions(self) -> dict[str, list[dict]]:
+    def _text_sessions(self) -> dict[tuple[str, str], list[dict]]:
         """为当前平台还原经过语法检查的旧文本。同一版本只解析一次。"""
         _state_directory(self.output)
         try:
@@ -91,8 +95,8 @@ class ConversationBrowser:
             if self._signature != signature:
                 messages = defaultdict(list)
                 for source, identifier, role, date, text in read_exported_messages(self.output):
-                    if source == self.source:
-                        messages[identifier].append({"role": role, "created_at": date, "text": text})
+                    if source in self.sources:
+                        messages[source, identifier].append({"role": role, "created_at": date, "text": text})
                 self._cached = dict(messages)
                 self._signature = signature
         return self._cached
@@ -105,46 +109,54 @@ class ConversationBrowser:
                 details = db.execute(
                     "SELECT 1 FROM sqlite_master WHERE name = 'conversation_details' AND type = 'table'"
                 ).fetchone()
-                if details:
-                    rows = db.execute("""
-                        SELECT c.conversation_id, coalesce(d.project, ''),
-                               coalesce(d.title, substr(json_extract(c.messages, '$[0].text'), 1, 120), ''),
-                               coalesce(d.models, '[]'), c.latest, c.message_count
-                        FROM conversations AS c
-                        LEFT JOIN conversation_details AS d USING (source, conversation_id)
-                        WHERE c.source = ? AND c.message_count > 0
-                        ORDER BY c.latest DESC, c.conversation_id
-                    """, (self.source,))
-                else:
-                    rows = db.execute("""
-                        SELECT conversation_id, '', coalesce(substr(json_extract(messages, '$[0].text'), 1, 120), ''),
-                               '[]', latest, message_count
-                        FROM conversations WHERE source = ? AND message_count > 0
-                        ORDER BY latest DESC, conversation_id
-                    """, (self.source,))
+                # 归档原标题缺失时优先取第一条用户消息，再取正文中的首条消息。
+                fallback = """
+                    coalesce((SELECT substr(json_extract(item.value, '$.text'), 1, 120)
+                              FROM json_each(c.messages) AS item
+                              WHERE json_extract(item.value, '$.role') = 'user'
+                                AND trim(json_extract(item.value, '$.text')) <> '' LIMIT 1),
+                             substr(json_extract(c.messages, '$[0].text'), 1, 120), '')
+                """
+                fields = f"coalesce(d.project, ''), coalesce(nullif(d.title, ''), {fallback}), coalesce(d.models, '[]')" if details else f"'', {fallback}, '[]'"
+                join = "LEFT JOIN conversation_details AS d USING (source, conversation_id)" if details else ""
+                rows = db.execute(f"""
+                    SELECT c.source, c.conversation_id, {fields}, c.latest, c.message_count
+                    FROM conversations AS c {join}
+                    WHERE c.source IN ({self._parameters}) AND c.message_count > 0
+                    ORDER BY c.latest DESC, c.source, c.conversation_id
+                """, self.sources)
                 sessions = tuple(
-                    SessionPreview(key, project, metadata_label(title, 120), tuple(json.loads(models)), latest, count)
-                    for key, project, title, models, latest, count in rows
+                    SessionPreview(key, project, conversation_title(title) or "未命名会话",
+                                   tuple(json.loads(models)), latest, count, origin)
+                    for origin, key, project, title, models, latest, count in rows
                 )
                 if sessions or db.execute("SELECT 1 FROM conversations WHERE message_count > 0 LIMIT 1").fetchone():
                     return sessions
         return tuple(
-            SessionPreview(identifier, "", metadata_label(messages[0]["text"], 120), (),
-                           max(timestamp(message.get("created_at")) for message in messages), len(messages))
-            for identifier, messages in self._text_sessions().items()
+            SessionPreview(identifier, "",
+                           conversation_title(next((m["text"] for m in messages if m["role"] == "user"), messages[0]["text"]))
+                           or "未命名会话", (),
+                           max(timestamp(message.get("created_at")) for message in messages), len(messages), origin)
+            for (origin, identifier), messages in self._text_sessions().items()
         )
 
-    def messages(self, identifier: str) -> list[dict]:
+    def messages(self, identifier: str, origin: str | None = None) -> list[dict]:
         """按会话编号读取正文。对 SQLite 使用参数化查询，文件或编号无法构造 SQL。"""
+        if origin is not None and origin not in self.sources:
+            return []
+        origins = (origin,) if origin else self.sources
         db = self._database()
         if db is not None:
             with closing(db):
+                parameters = ", ".join("?" for _ in origins)
                 row = db.execute(
-                    "SELECT messages FROM conversations WHERE source = ? AND conversation_id = ? AND message_count > 0",
-                    (self.source, identifier),
+                    f"SELECT messages FROM conversations WHERE source IN ({parameters}) AND conversation_id = ? "
+                    "AND message_count > 0 ORDER BY source LIMIT 1",
+                    (*origins, identifier),
                 ).fetchone()
                 if row:
                     return json.loads(row[0])
                 if db.execute("SELECT 1 FROM conversations WHERE message_count > 0 LIMIT 1").fetchone():
                     return []
-        return self._text_sessions().get(identifier, [])
+        messages = self._text_sessions()
+        return next((messages[name, identifier] for name in origins if (name, identifier) in messages), [])

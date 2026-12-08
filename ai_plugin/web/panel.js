@@ -2,7 +2,7 @@
 const byId = id => document.getElementById(id);
 const view = {
   snapshot: null, signature: "", busy: false, editing: null, platform: null,
-  project: null, sessions: [], session: null, offset: 0, request: 0, browseRequest: 0,
+  project: null, catalog: [], sessions: [], session: null, offset: 0, request: 0, browseRequest: 0,
 };
 let toastTimer;
 let setupRequested = false;
@@ -169,6 +169,7 @@ function showOverview() {
 async function openPlatform(platform) {
   view.platform = platform;
   view.sessions = [];
+  view.catalog = [];
   view.session = null;
   view.project = null;
   view.request++;
@@ -186,11 +187,16 @@ async function refreshBrowser(force = false) {
   if (!view.platform || view.busy) return;
   const request = ++view.browseRequest;
   try {
-    const sessions = await window.pywebview.api.browse(view.platform.id);
+    const source = view.platform.id;
+    const [sessions, catalog] = await Promise.all([
+      window.pywebview.api.browse(source), window.pywebview.api.projects(source),
+    ]);
     if (request !== view.browseRequest) return;
-    if (force || JSON.stringify(sessions) !== JSON.stringify(view.sessions)) {
+    if (force || JSON.stringify([sessions, catalog]) !== JSON.stringify([view.sessions, view.catalog])) {
       view.sessions = sessions;
-      if (view.project !== null && !sessions.some(row => row.project === view.project)) view.project = null;
+      view.catalog = catalog;
+      if (view.project !== null && !sessions.some(row => row.project === view.project)
+          && !catalog.some(project => project.key === view.project)) view.project = null;
       renderProjects();
       renderSessions();
     }
@@ -199,15 +205,20 @@ async function refreshBrowser(force = false) {
   }
 }
 function renderProjects() {
-  const counts = new Map();
+  // 清单与归档分开：没有聊天的项目也进入列表，消息数显示 0。
+  const names = new Map(view.catalog.map(project => [project.key, project.name]));
+  const counts = new Map(view.catalog.map(project => [project.key, 0]));
   for (const session of view.sessions) counts.set(session.project, (counts.get(session.project) || 0) + session.count);
   const total = view.sessions.reduce((sum, session) => sum + session.count, 0);
-  const entries = [[null, total], ...[...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))];
+  const entries = [[null, total], ...[...counts].sort((a, b) => b[1] - a[1]
+    || (names.get(a[0]) || a[0]).localeCompare(names.get(b[0]) || b[0], "zh-CN"))];
   const rows = entries.map(([project, count]) => {
     const button = make("button", "", "project-link");
-    const name = project === null ? "全部项目" : project === "" ? "未识别项目"
-      : project.split(" | ").map(path => path.split(/[\\/]/).filter(Boolean).at(-1) || path).join("、");
-    button.title = project || name;
+    const fallback = project === null ? "全部项目" : project === "" ? "未识别项目"
+      : project.split(" | ").map(path => path.split(/[\\\\/]/).filter(Boolean).at(-1) || path).join("、");
+    const stableKey = project?.startsWith("@antigravity/") || project?.startsWith("@chatgpt/");
+    const name = names.get(project) || (stableKey ? "未命名项目" : fallback);
+    button.title = name;
     button.setAttribute("aria-pressed", String(view.project === project));
     button.append(make("span", name), make("span", count, "muted"));
     button.addEventListener("click", () => {
@@ -218,6 +229,7 @@ function renderProjects() {
     return button;
   });
   byId("projects").replaceChildren(...rows);
+  byId("project-count").textContent = counts.size ? counts.size + " 个项目 · 按消息数排行" : "按消息数排行";
 }
 function setOptions(select, options) {
   const previous = select.value;
@@ -241,9 +253,9 @@ function renderSessions() {
   if (sort === "model") filtered.sort((a, b) => (a.models[0] || unknownModel).localeCompare(b.models[0] || unknownModel));
   const rows = filtered.map(session => {
     const tr = make("tr");
-    tr.dataset.identifier = session.identifier;
+    tr.dataset.identifier = sessionKey(session);
     const title = make("td");
-    const open = make("button", session.title || session.identifier, "chat-link");
+    const open = make("button", session.title || "未命名会话", "chat-link");
     open.title = open.textContent;
     open.addEventListener("click", () => selectSession(session));
     title.append(open);
@@ -255,23 +267,29 @@ function renderSessions() {
   byId("sessions").replaceChildren(...rows);
   const empty = byId("empty-sessions");
   empty.hidden = Boolean(rows.length);
-  empty.textContent = view.sessions.length ? "当前筛选下没有会话。" : "此平台还没有聚合聊天。";
-  const selection = filtered.find(item => item.identifier === view.session?.identifier) || filtered[0];
-  if (selection?.identifier !== view.session?.identifier || selection?.count !== view.session?.count || !selection) {
+  empty.textContent = view.project !== null && !local.length ? "此项目暂无本地归档聊天。"
+    : view.sessions.length ? "当前筛选下没有会话。"
+      : "此平台暂无本地归档聊天。";
+  const selection = filtered.find(item => sessionKey(item) === sessionKey(view.session)) || filtered[0];
+  if (sessionKey(selection) !== sessionKey(view.session) || selection?.count !== view.session?.count || !selection) {
     selectSession(selection || null);
   } else {
     markSelected();
   }
 }
+// 各入口可能采集到同编号的会话，使用入口与编号共同标记所选记录。
+function sessionKey(session) {
+  return session ? session.source + "|" + session.identifier : "";
+}
 function markSelected() {
-  for (const row of byId("sessions").rows) row.toggleAttribute("data-selected", row.dataset.identifier === view.session?.identifier);
+  for (const row of byId("sessions").rows) row.toggleAttribute("data-selected", row.dataset.identifier === sessionKey(view.session));
 }
 async function selectSession(session) {
   view.session = session;
   view.offset = 0;
   view.request++;
   markSelected();
-  byId("chat-title").textContent = session?.title || session?.identifier || "选择会话";
+  byId("chat-title").textContent = session ? session.title || "未命名会话" : "选择会话";
   byId("chat-details").textContent = session ? session.count + " 条消息" : "";
   byId("messages").replaceChildren();
   byId("more").hidden = true;
@@ -282,7 +300,7 @@ async function loadMessages() {
   const request = ++view.request;
   byId("more").disabled = true;
   try {
-    const data = await window.pywebview.api.messages(view.platform.id, view.session.identifier, view.offset);
+    const data = await window.pywebview.api.messages(view.platform.id, view.session.identifier, view.offset, view.session.source);
     if (request !== view.request) return;
     const entries = data.items.map(message => {
       const card = make("article", "", "message");

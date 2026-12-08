@@ -6,7 +6,7 @@ import json  # 标准库 JSON 模块，用于逐行解析 Antigravity 的记录�
 from pathlib import Path  # 标准库路径类型，用于组合和检查 Windows 路径。
 import os  # 标准库操作系统模块，用于核对已打开文件的身份和修改时间。
 import stat  # 标准库文件属性模块，用于识别普通文件、目录和重解析点。
-from unicodedata import category  # 标准库字符分类，用于拒绝账号名称中的控制字符。
+from unicodedata import category, normalize  # 标准库字符分类，用于拒绝账号名称中的控制字符。
 from uuid import UUID  # 标准库 UUID 类型，用于识别 Antigravity 会话目录和文件。
 
 from .antigravity_index import read_antigravity_details  # 项目摘要读取器，按会话 ID 获取工作区和原标题。
@@ -36,6 +36,25 @@ def metadata_label(value: object, limit: int = 512) -> str:
         return ""
     text = "".join(" " if category(char).startswith("C") else char for char in value[:limit * 2])
     return text.strip()[:limit]
+
+
+def conversation_title(value: object) -> str:
+    """返回可显示的标题，修复可逆的 UTF-8 误解码，保留原生中文及其他语言。"""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    # 修复前保留 Latin-1 的字节映射，一些 UTF-8 中文会落在 C1 控制字符区间。
+    text = value[:4096]
+    # 只有逐字可逆且还原结果确实包含中日韩字符时才改写，避免误伤普通拉丁语标题。
+    if not any(0x3400 <= ord(char) <= 0x9FFF for char in text):
+        for encoding in ("latin-1", "cp1252"):
+            try:
+                decoded = text.encode(encoding).decode("utf-8")
+            except UnicodeError:
+                continue
+            if any(0x3400 <= ord(char) <= 0x9FFF for char in decoded):
+                text = decoded
+                break
+    return normalize("NFC", metadata_label(text, 120))
 
 
 def normalize_account(value: object) -> str:
@@ -208,7 +227,7 @@ class SourceReader:
                 raw = current.transcript
                 workspace, title = details.get(identifier, ("", ""))
                 workspace = metadata_label(workspace) or raw.project
-                title = metadata_label(title, 120)
+                title = conversation_title(title)
                 cached = self._enriched.get(identifier)
                 if cached and cached[0] is raw and cached[1:3] == (workspace, title):
                     entry = cached

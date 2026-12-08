@@ -10,7 +10,7 @@ from pathlib import Path  # 标准库路径类型，定位归档目标和临时�
 import sqlite3  # 标准库数据库模块，在本机按会话保存快照。
 from tempfile import NamedTemporaryFile  # 标准库临时文件工厂，生成独立的临时路径。
 
-from .source import Transcript, metadata_label  # 项目会话数据类型，各读取器返回同一种结构。
+from .source import Transcript, conversation_title, metadata_label  # 项目会话数据类型，各读取器返回同一种结构。
 from .style_profile import ARCHIVE_HEADER, STYLE_END, STYLE_START, read_style  # 项目风格档案及其便携格式。
 
 
@@ -246,7 +246,7 @@ class ArchiveStore:
         models = {model for message in messages if (model := metadata_label(message.get("model"), 100))}
         if transcript:
             models.update(transcript.models)
-        values = (*key, metadata_label(project), metadata_label(title, 120), json.dumps(sorted(models), ensure_ascii=False))
+        values = (*key, metadata_label(project), conversation_title(title), json.dumps(sorted(models), ensure_ascii=False))
         if transcript is None:
             # 从便携文件导入时缺少来源索引，补齐新会话并保留已有索引。
             self.connection.execute("INSERT OR IGNORE INTO conversation_details VALUES (?, ?, ?, ?, ?)", values)
