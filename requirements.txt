@@ -1,0 +1,3 @@
+﻿# 固定 CPython 3.13 / Windows x86-64 的 PyPI wheel 及 SHA-256。
+# zstandard 用于读取 Codex 的 .jsonl.zst 日志，安装目录为项目内的 vendor。
+zstandard==0.26.0 --hash=sha256:48e60b83d172f2f47223d906937d8a82e59c03cee79edea749e2cd90cb679f9d

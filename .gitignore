@@ -1,0 +1,20 @@
+# 只发布程序。测试数据、环境、安装包和任何运行时归档都留在本机。
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv*/
+.build*/
+dist/
+build/
+*.spec
+.ai-plugin/
+AI-ALL.txt
+*.sqlite3*
+*.log
+*.tmp
+*.zip
+*.exe
+.env
+.env.*

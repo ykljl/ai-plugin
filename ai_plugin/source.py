@@ -1,0 +1,290 @@
+"""以只读方式读取 Google Antigravity 已经写入磁盘的聊天。"""
+
+from dataclasses import dataclass  # 标准库装饰器，为会话和文件快照生成初始化方法。
+from datetime import datetime  # 标准库日期类型，用于比较带时区的消息时间。
+import json  # 标准库 JSON 模块，用于逐行解析 Antigravity 的记录。
+from pathlib import Path  # 标准库路径类型，用于组合和检查 Windows 路径。
+import os  # 标准库操作系统模块，用于核对已打开文件的身份和修改时间。
+import stat  # 标准库文件属性模块，用于识别普通文件、目录和重解析点。
+from uuid import UUID  # 标准库 UUID 类型，用于识别 Antigravity 会话目录和文件。
+
+
+_CHAT_ROLES = {"USER_INPUT": "user", "PLANNER_RESPONSE": "assistant"}
+_FULL_NAME = "transcript_full.jsonl"
+_REGULAR_NAME = "transcript.jsonl"
+
+
+@dataclass(frozen=True)
+class Transcript:
+    """一个可导出的聊天，保存消息列表及实际读取的 JSONL 文件名。"""
+
+    messages: list[dict]
+    source_file: str
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """通过读前和读后一致性检查的结果，附带对比两个来源所需的信息。"""
+
+    fingerprint: tuple[int, int, int, int]
+    transcript: Transcript
+    last_step: int
+    last_message_step: int
+    last_message_time: datetime | None
+
+
+class _IncompleteFile(Exception):
+    """文件尚未写完或读到时正被替换，延后到下一轮重试。"""
+
+
+def _fingerprint(attributes: os.stat_result) -> tuple[int, int, int, int]:
+    """按设备号、文件身份、纳秒修改时间和字节数识别同一版本的文件。"""
+    return attributes.st_dev, attributes.st_ino, attributes.st_mtime_ns, attributes.st_size
+
+
+def _is_reparse_point(attributes: os.stat_result) -> bool:
+    """识别链路和 Windows junction，以免遍历会话根目录之外的数据。"""
+    flags = getattr(attributes, "st_file_attributes", 0)
+    return stat.S_ISLNK(attributes.st_mode) or bool(flags & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _is_real_directory(path: Path) -> bool:
+    """只接受路径本身是普通目录，缺失时返回 False，其他 I/O 错误由调用方处理。"""
+    try:
+        attributes = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISDIR(attributes.st_mode) and not _is_reparse_point(attributes)
+
+
+def _conversation_id(name: str) -> str | None:
+    """返回规范的 UUID 会话编号，过滤非会话文件夹或其他文件名。"""
+    try:
+        normalized = str(UUID(name))
+    except ValueError:
+        return None
+    return normalized if normalized == name.lower() else None
+
+
+def _message_time(value: str | None) -> datetime | None:
+    """将带时区的 ISO 8601 时间转换为可比较的日期对象。"""
+    if value is None:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return timestamp if timestamp.tzinfo is not None else None
+
+
+def _user_request_text(value: str) -> str:
+    """从已识别的 Antigravity 封装中取出实际请求，旧版的纯文本直接返回。"""
+    for newline in ("\n", "\r\n"):
+        opening = f"<USER_REQUEST>{newline}"
+        if not value.startswith(opening):
+            continue
+        # rpartition 从后面找边界，让用户正文可以原样引用同名标签。
+        boundary = f"{newline}</USER_REQUEST>{newline}<ADDITIONAL_METADATA>"
+        body, separator, metadata = value.removeprefix(opening).rpartition(boundary)
+        if separator and "</ADDITIONAL_METADATA>" in metadata:
+            return body
+    return value
+
+
+def _has_more_progress(candidate: _Snapshot, reference: _Snapshot) -> bool:
+    """判断前者是否记录了更靠后的步骤或有证据表明聊天消息更新。"""
+    progress = candidate.last_step, candidate.last_message_step
+    reference_progress = reference.last_step, reference.last_message_step
+    if progress != reference_progress:
+        return progress > reference_progress
+    return (
+        candidate.fingerprint[2] > reference.fingerprint[2]
+        and candidate.last_message_time is not None
+        and reference.last_message_time is not None
+        and candidate.last_message_time > reference.last_message_time
+    )
+
+
+class SourceReader:
+    """扫描 Antigravity 根目录，缓存成功读取的聊天并在下一轮重试不完整文件。"""
+
+    def __init__(self, root: Path) -> None:
+        """接收 Antigravity 根目录，例如用户目录下的 `.gemini/antigravity`。"""
+        self.root = root.expanduser()
+        self._cache: dict[Path, _Snapshot] = {}
+
+    def scan(self) -> tuple[dict[str, Transcript], list[str], list[str]]:
+        """返回可导出的会话、缺少聊天记录的数据库编号、需要重试的会话编号。"""
+        transcripts: dict[str, Transcript] = {}
+        pending: set[str] = set()
+        missing: set[str] = set()
+        known_ids = self._database_ids()
+        brain = self.root / "brain"
+
+        try:
+            directories = list(brain.iterdir()) if _is_real_directory(brain) else []
+        except OSError:
+            return transcripts, [], sorted(known_ids)
+
+        current_paths: set[Path] = set()
+        seen: set[str] = set()
+        for directory in sorted(directories):
+            identifier = _conversation_id(directory.name)
+            if identifier is None:
+                continue
+            seen.add(identifier)
+            generated = directory / ".system_generated"
+            log_dir = generated / "logs"
+            try:
+                safe_log_dir = all(_is_real_directory(path) for path in (directory, generated, log_dir))
+            except OSError:
+                pending.add(identifier)
+                continue
+            if not safe_log_dir:
+                if identifier in known_ids:
+                    missing.add(identifier)
+                continue
+
+            # 完整版优先。只有普通版本明确记录了更靠后的步骤，才临时选用它。
+            current: _Snapshot | None = None
+            unstable_paths: list[Path] = []
+            for name in (_FULL_NAME, _REGULAR_NAME):
+                path = log_dir / name
+                try:
+                    snapshot = self._read_snapshot(path)
+                except (OSError, _IncompleteFile):
+                    current_paths.add(path)
+                    unstable_paths.append(path)
+                    continue
+                if snapshot is None:
+                    continue
+                current_paths.add(path)
+                if current is None or _has_more_progress(snapshot, current):
+                    current = snapshot
+
+            # 暂时不可读且曾经更靠前的文件，可能正由 Antigravity 重写。
+            # 此时保留用户已有导出，避免用落后的另一个文件覆盖它。
+            if unstable_paths:
+                pending.add(identifier)
+                for path in unstable_paths:
+                    previous = self._cache.get(path)
+                    if current is None or previous is None:
+                        continue
+                    if path.name == _FULL_NAME and not _has_more_progress(current, previous):
+                        current = None
+                    elif _has_more_progress(previous, current):
+                        current = None
+            if current is not None:
+                transcripts[identifier] = current.transcript
+            elif not unstable_paths and identifier in known_ids:
+                missing.add(identifier)
+
+        # 数据库可能先于 JSONL 文件出现；列出这类会话以区分同步覆盖率。
+        missing.update(known_ids - seen)
+        self._cache = {path: entry for path, entry in self._cache.items() if path in current_paths}
+        return transcripts, sorted(missing), sorted(pending)
+
+    def _database_ids(self) -> set[str]:
+        """只从普通 .db 或 .pb 文件名收集会话编号，不打开其二进制内容。"""
+        storage = self.root / "conversations"
+        try:
+            files = list(storage.iterdir()) if _is_real_directory(storage) else []
+        except OSError:
+            return set()
+
+        identifiers: set[str] = set()
+        for path in files:
+            if path.suffix.lower() not in (".db", ".pb"):
+                continue
+            identifier = _conversation_id(path.stem)
+            if identifier is None:
+                continue
+            try:
+                attributes = path.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(attributes.st_mode) and not _is_reparse_point(attributes):
+                identifiers.add(identifier)
+        return identifiers
+
+    def _read_snapshot(self, path: Path) -> _Snapshot | None:
+        """读取一个 JSONL 文件，确认完整后缓存。文件缺失或为链接时返回 None。"""
+        try:
+            attributes = path.lstat()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(attributes.st_mode) or _is_reparse_point(attributes):
+            return None
+
+        fingerprint = _fingerprint(attributes)
+        cached = self._cache.get(path)
+        if cached is not None and cached.fingerprint == fingerprint:
+            return cached
+
+        messages: list[dict] = []
+        last_step = -1
+        last_message_step = -1
+        last_message_time = None
+        found_record = False
+
+        # 以二进制模式迭代行，可以判断最后一行的换行符是否已经写完。
+        with path.open("rb") as handle:
+            if _fingerprint(os.fstat(handle.fileno())) != fingerprint:
+                raise _IncompleteFile
+            for line_number, line in enumerate(handle):
+                if not line.endswith(b"\n"):
+                    raise _IncompleteFile
+                if not line.strip():
+                    continue
+                try:
+                    encoding = "utf-8-sig" if line_number == 0 else "utf-8"
+                    record = json.loads(line.decode(encoding))
+                except (ValueError, RecursionError) as error:
+                    raise _IncompleteFile from error
+                if not isinstance(record, dict):
+                    raise _IncompleteFile
+                found_record = True
+
+                # bool 是 int 的子类，直接检查类型可避免把 True 误当步骤编号 1。
+                raw_index = record.get("step_index")
+                step_index = raw_index if type(raw_index) is int else None
+                if step_index is not None:
+                    last_step = max(last_step, step_index)
+
+                kind = record.get("type")
+                role = _CHAT_ROLES.get(kind) if isinstance(kind, str) else None
+                text = record.get("content")
+                if role is None or not isinstance(text, str):
+                    continue
+                if role == "user":
+                    text = _user_request_text(text)
+                if not text.strip():
+                    continue
+
+                raw_created_at = record.get("created_at")
+                created_at = raw_created_at if isinstance(raw_created_at, str) else None
+                message = {"role": role, "text": text, "created_at": created_at, "step_index": step_index}
+                truncated_fields = record.get("truncated_fields")
+                if isinstance(truncated_fields, list) and "content" in truncated_fields:
+                    message["truncated"] = True
+                messages.append(message)
+
+                # 只复制聊天正文和识别字段。工具参数、调试日志和媒体地址留在源文件中。
+                if step_index is not None:
+                    last_message_step = max(last_message_step, step_index)
+                timestamp = _message_time(created_at)
+                if timestamp is not None and (last_message_time is None or timestamp > last_message_time):
+                    last_message_time = timestamp
+
+            if not found_record or _fingerprint(os.fstat(handle.fileno())) != fingerprint:
+                raise _IncompleteFile
+
+        # Antigravity 可能在读取中途原子替换整个文件，通过路径再核对一次文件身份。
+        latest_attributes = path.lstat()
+        if _is_reparse_point(latest_attributes) or _fingerprint(latest_attributes) != fingerprint:
+            raise _IncompleteFile
+        snapshot = _Snapshot(
+            fingerprint, Transcript(messages, path.name), last_step, last_message_step, last_message_time
+        )
+        self._cache[path] = snapshot
+        return snapshot
