@@ -82,6 +82,10 @@ try {
             Copy-Item -LiteralPath $supportPath -Destination $bundleDirectory
         }
     }
+    $noticeScript = Join-Path $PSScriptRoot 'collect-notices.py'
+    & $isolatedPython -B $noticeScript $bundleDirectory
+    Assert-NativeSuccess 'Collect third-party notices'
+
     New-Item -Path $distDirectory -ItemType Directory -Force | Out-Null
     $archivePath = Join-Path $distDirectory "ai-plugin-$Version-windows-x64.zip"
     Compress-Archive -LiteralPath $bundleDirectory -DestinationPath $archivePath -CompressionLevel Optimal -Force
