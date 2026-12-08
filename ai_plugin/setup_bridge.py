@@ -21,6 +21,17 @@ def register_desktop(settings_path: Path) -> None:
     atomic_write(target, (payload,))
 
 
+def mcp_client_config(settings_path: Path) -> str:
+    """生成独立客户端可用的 stdio 配置。客户端只需启动程序并传入参数。"""
+    arguments = ["--mcp", "--settings", str(settings_path.resolve())]
+    command = launch_command(*arguments)
+    if not getattr(sys, "frozen", False):
+        # 源码模式使用绝对脚本路径，客户端即使从其他工作目录启动也能找到项目。
+        command = [command[0], str(application_directory() / "desktop_entry.py"), *arguments]
+    server = {"command": command[0], "args": command[1:]}
+    return json.dumps({"mcpServers": {"shared-memory": server}}, ensure_ascii=False, indent=2)
+
+
 def folder_setup_opener(settings_path: Path) -> Callable[[], None]:
     """返回无参数的打开窗口回调，目录及导入决定由窗口里的用户提供。"""
     process = None

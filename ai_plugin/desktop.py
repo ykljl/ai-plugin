@@ -16,7 +16,7 @@ from tkinter import filedialog, messagebox, ttk  # 标准库界面组件，提�
 from . import app  # 项目同步模块，负责读取来源并持续生成 AI-ALL.txt。
 from .archive_setup import LegacySyncActiveError, inspect_folder, prepare_confirmed  # 项目归档设置模块，用于检查、迁移和识别旧同步任务。
 from .mcp import serve  # 项目 MCP 服务，向其他 AI 提供只读的共享记忆搜索。
-from .setup_bridge import folder_setup_opener, register_desktop  # 项目设置桥接，连接 Codex 按钮与本机窗口。
+from .setup_bridge import folder_setup_opener, mcp_client_config, register_desktop  # 项目桥接模块，提供设置入口和客户端配置。
 from .stdio import mcp_streams  # 项目 Windows 管道适配，将客户端提供的管道作为 UTF-8 流。
 from .win_worker import (  # 项目 Windows 模块，提供后台控制和登录任务配置。
     WorkerControl,
@@ -127,7 +127,10 @@ class DesktopWindow:
         self.open_button.grid(row=0, column=2)
         self.save_button = ttk.Button(buttons, text="仅连接已有归档", command=self.connect_existing)
         self.save_button.grid(row=0, column=3, padx=(8, 0))
-        ttk.Label(panel, textvariable=self.status, wraplength=500).grid(row=5, column=0, columnspan=2, sticky="w")
+        ttk.Button(panel, text="复制 MCP 配置", command=self.copy_mcp_config).grid(
+            row=5, column=0, sticky="w", pady=(0, 10)
+        )
+        ttk.Label(panel, textvariable=self.status, wraplength=500).grid(row=6, column=0, columnspan=2, sticky="w")
         self.refresh()
 
     def choose_output(self) -> None:
@@ -315,6 +318,20 @@ class DesktopWindow:
                 os.startfile(target)
         except OSError as error:
             messagebox.showerror("打开失败", str(error), parent=self.root)
+
+    def copy_mcp_config(self) -> None:
+        """生成指向当前程序和配置的 JSON，供其他 AI 客户端粘贴。"""
+        if self.settings is None:
+            messagebox.showinfo("MCP 配置", "请先选择共享文件夹并确认同步或连接。", parent=self.root)
+            return
+        try:
+            configuration = mcp_client_config(self.settings_path)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(configuration)
+        except (OSError, tk.TclError) as error:
+            messagebox.showerror("复制配置失败", str(error), parent=self.root)
+            return
+        messagebox.showinfo("MCP 配置", "已复制本地 MCP 配置。请粘贴到 AI 客户端的 MCP 设置。", parent=self.root)
 
     def refresh(self) -> None:
         """更新按钮和后台状态。等待系统事件时，将控制权还给 Tk 事件循环。"""

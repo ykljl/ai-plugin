@@ -2,7 +2,7 @@
 
 AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一次归档文件夹，后台每秒检查已接入的来源，把可读取的聊天正文更新到同一个 `AI-ALL.txt`。支持本地 stdio MCP 的 AI 客户端可以通过工具查找这份归档中的历史消息，随后调用时读取当时的最新记录。
 
-## 安装
+## 安装独立 Windows 程序
 
 1. 在 [Releases](https://github.com/ykljl/ai-plugin/releases/latest) 下载 Windows x64 ZIP。
 2. 将整个 ZIP 解压到准备长期保留的文件夹，打开其中的 `AI-Plugin.exe`。发行包已包含 Python 运行时及依赖。
@@ -13,20 +13,20 @@ AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 ## 在 AI 软件中接入共享记忆
 
-先打开 v0.3.0 或更新版 `AI-Plugin.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
+先打开 v0.4.0 或更新版 `AI-Plugin.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
 
 ### Codex 桌面客户端
 
-1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.3.0`，「稀疏路径」留空。
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.4.0`，「稀疏路径」留空。
 2. 安装或更新 **AI-Plugin 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 3. 也可以开启插件安装后的设置引导，或在聊天中输入「打开共享文件夹设置」。在本机窗口确认后，再使用「在共享记忆里查我之前关于某个项目的记录」查询历史。
 
 Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://learn.chatgpt.com/docs/developer-commands)
 
-如果已经把 `ai-plugin` 市场固定到 `v0.2.0`，先在市场列表移除那条旧来源，再添加下方的版本。也可以先执行 `codex plugin marketplace remove ai-plugin`。
+如果已经把 `ai-plugin` 市场固定到旧版本，先在市场列表移除那条旧来源，再添加下方的版本。也可以先执行 `codex plugin marketplace remove ai-plugin`。
 
 ```powershell
-codex plugin marketplace add ykljl/ai-plugin --ref v0.3.0
+codex plugin marketplace add ykljl/ai-plugin --ref v0.4.0
 codex plugin add ai-plugin@ai-plugin
 ```
 
@@ -47,7 +47,9 @@ claude plugin install ai-plugin@ai-plugin
 
 ### 其他支持本地 MCP 的客户端
 
-在客户端的 MCP 设置里添加一个本地 stdio 服务。将下例的路径改成你解压后保留的 `AI-Plugin.exe` 路径。具体界面依客户端而异。 [MCP 本地传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+在独立程序设置共享文件夹后，点击「复制 MCP 配置」，将生成的 JSON 粘贴到支持本地 stdio 的 AI 客户端设置。配置已经包含本机程序和设置文件的绝对路径。客户端再次查询时会使用程序最后保存的共享文件夹。
+
+手动配置时，可将下例的路径改成你解压后保留的 `AI-Plugin.exe` 路径。具体界面依客户端而异。 [MCP 本地传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 ```json
 {
