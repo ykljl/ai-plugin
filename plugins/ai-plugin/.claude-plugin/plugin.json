@@ -1,8 +1,8 @@
 {
   "name": "ai-plugin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "AI-Plugin 共享记忆",
-  "description": "通过本地 MCP 读取 AI-Plugin 同步的历史聊天。",
+  "description": "在 Windows 设置共享文件夹，并通过本地 MCP 检索聊天记录。",
   "author": {
     "name": "ykljl"
   },

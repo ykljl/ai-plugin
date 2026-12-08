@@ -3,6 +3,7 @@
 from collections import Counter  # 标准库计数器，统计每个来源的归档会话数。
 from collections.abc import Iterable, Iterator  # 标准库迭代接口，用于流式写入。
 from datetime import UTC, datetime  # 标准库时间类型，统一时间格式以便排序。
+from difflib import SequenceMatcher  # 标准库序列比对工具，定位历史记录和新快照之间的重叠段。
 import json  # 标准库 JSON 模块，序列化一份会话的文本消息。
 import os  # 标准库系统模块，把完整临时文件刷新到磁盘。
 from pathlib import Path  # 标准库路径类型，定位归档目标和临时文件。
@@ -66,6 +67,39 @@ def _encode(text: str) -> bytes:
     return text.replace("\x00", r"\u0000").encode("utf-8", errors="backslashreplace")
 
 
+def _message_keys(messages: list[dict]) -> list[tuple]:
+    """为每条消息生成匹配键，多次出现的相同消息靠各自的出现次序区分。"""
+    occurrences = Counter()
+    keys = []
+    for message in messages:
+        # 老版本的文本导出把换行和时间统一过，因此比对时采用同一规范。
+        text = message["text"].replace("\r\n", "\n").replace("\r", "\n")
+        identity = (message["role"], text, timestamp(message.get("created_at")))
+        occurrences[identity] += 1
+        keys.append((*identity, occurrences[identity]))
+    return keys
+
+
+def _merge_messages(history: list[dict], snapshot: list[dict]) -> list[dict]:
+    """保留快照中的完整消息及顺序，同时保留其中缺少的已导入历史。"""
+    historical_keys = _message_keys(history)
+    snapshot_keys = _message_keys(snapshot)
+    observed = set(snapshot_keys)
+    merged = []
+    # 对齐重叠段，尽量把旧消息插在原有位置。即使客户端重排了消息，
+    # 全局的出现次序键仍能防止把快照里已有的消息再插入一次。
+    alignment = SequenceMatcher(None, historical_keys, snapshot_keys, autojunk=False)
+    for _, h_start, h_end, s_start, s_end in alignment.get_opcodes():
+        merged.extend(history[index] for index in range(h_start, h_end) if historical_keys[index] not in observed)
+        merged.extend(snapshot[s_start:s_end])
+    return merged
+
+
+def _payload(messages: list[dict]) -> str:
+    """把消息保存成稳定的 JSON，重复提交相同记录时避免改写。"""
+    return json.dumps(messages, ensure_ascii=True, separators=(",", ":"))
+
+
 class ArchiveStore:
     """把归档状态保存在输出目录内的 SQLite 文件，重启后可继续生成全文。"""
 
@@ -87,6 +121,16 @@ class ArchiveStore:
                 )
                 """
             )
+            self.connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS imported_history (
+                    source TEXT NOT NULL,
+                    conversation_id TEXT NOT NULL,
+                    messages TEXT NOT NULL,
+                    PRIMARY KEY (source, conversation_id)
+                )
+                """
+            )
         except BaseException:
             self.connection.close()
             raise
@@ -100,27 +144,55 @@ class ArchiveStore:
         if not snapshots:
             return False
 
-        rows = []
-        for (source, identifier), transcript in snapshots.items():
-            latest = max((timestamp(message.get("created_at")) for message in transcript.messages), default="")
-            payload = json.dumps(transcript.messages, ensure_ascii=True, separators=(",", ":"))
-            rows.append((source, identifier, latest, len(transcript.messages), payload))
-
         before = self.connection.total_changes
         # SQLite 事务让本轮快照一起提交。相同消息无需重复写入。
         with self.connection:
-            self.connection.executemany(
-                """
-                INSERT INTO conversations VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (source, conversation_id) DO UPDATE SET
-                    latest = excluded.latest,
-                    message_count = excluded.message_count,
-                    messages = excluded.messages
-                WHERE conversations.messages != excluded.messages
-                """,
-                rows,
-            )
+            for key, transcript in snapshots.items():
+                history = self._saved_messages("imported_history", key)
+                messages = _merge_messages(history, transcript.messages) if history else transcript.messages
+                self._save_conversation(key, messages)
         return self.connection.total_changes != before
+
+    def seed_history(self, sessions: dict[tuple[str, str], list[dict]]) -> None:
+        """导入原有共享文本。请求重试时只补齐新增记录，并保留当前数据库的聊天。"""
+        with self.connection:
+            for key, messages in sessions.items():
+                prior = self._saved_messages("imported_history", key)
+                history = _merge_messages(prior, messages) if prior else messages
+                self.connection.execute(
+                    """
+                    INSERT INTO imported_history VALUES (?, ?, ?)
+                    ON CONFLICT (source, conversation_id) DO UPDATE SET messages = excluded.messages
+                    WHERE imported_history.messages != excluded.messages
+                    """,
+                    (*key, _payload(history)),
+                )
+                current = self._saved_messages("conversations", key)
+                self._save_conversation(key, _merge_messages(history, current) if current else history)
+
+    def _saved_messages(self, table: str, key: tuple[str, str]) -> list[dict]:
+        """从程序指定的固定表读取一份已保存的会话，缺失时返回空列表。"""
+        query = {
+            "imported_history": "SELECT messages FROM imported_history WHERE source = ? AND conversation_id = ?",
+            "conversations": "SELECT messages FROM conversations WHERE source = ? AND conversation_id = ?",
+        }[table]
+        saved = self.connection.execute(query, key).fetchone()
+        return json.loads(saved[0]) if saved else []
+
+    def _save_conversation(self, key: tuple[str, str], messages: list[dict]) -> None:
+        """用已经合并好的消息更新单个索引项和正文，交由调用方统一提交事务。"""
+        latest = max((timestamp(message.get("created_at")) for message in messages), default="")
+        self.connection.execute(
+            """
+            INSERT INTO conversations VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (source, conversation_id) DO UPDATE SET
+                latest = excluded.latest,
+                message_count = excluded.message_count,
+                messages = excluded.messages
+            WHERE conversations.messages != excluded.messages
+            """,
+            (*key, latest, len(messages), _payload(messages)),
+        )
 
     def counts(self) -> tuple[int, int]:
         """返回保存的会话数和文本消息数，包括已经归档的旧会话。"""

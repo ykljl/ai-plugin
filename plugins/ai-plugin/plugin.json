@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ai-plugin",
-  "version": "0.2.0",
-  "description": "通过本地 MCP 按需读取 AI-Plugin 的跨 AI 聊天归档。",
+  "version": "0.3.0",
+  "description": "在 Windows 设置共享聊天文件夹，并通过本地 MCP 检索聊天记录。",
   "author": {
     "name": "ykljl"
   },
@@ -16,14 +16,20 @@
   "extensions": {
     "com.openai": {
       "requires_local_executor": true,
+      "onboardingSkill": "./skills/setup-shared-folder/SKILL.md",
       "interface": {
         "displayName": "AI-Plugin 共享记忆",
-        "shortDescription": "读取本机同步的跨 AI 聊天历史。",
-        "longDescription": "按需从用户在 Windows 版 AI-Plugin 中选择的归档文件夹检索聊天历史。",
+        "shortDescription": "设置共享文件夹并检索聊天记录。",
+        "longDescription": "手动选择本机共享文件夹，确认导入和同步，再按需检索跨 AI 聊天记录。",
         "developerName": "ykljl",
         "category": "Productivity",
         "capabilities": [
-          "Read"
+          "Read",
+          "Interactive"
+        ],
+        "defaultPrompt": [
+          "打开共享文件夹设置",
+          "在共享记忆里查找以前的聊天记录"
         ],
         "websiteURL": "https://github.com/ykljl/ai-plugin"
       }

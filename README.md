@@ -6,27 +6,33 @@ AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 1. 在 [Releases](https://github.com/ykljl/ai-plugin/releases/latest) 下载 Windows x64 ZIP。
 2. 将整个 ZIP 解压到准备长期保留的文件夹，打开其中的 `AI-Plugin.exe`。发行包已包含 Python 运行时及依赖。
-3. 选择聊天归档文件夹并启动同步。需要登录 Windows 后自动同步时，在界面中启用登录启动。
+3. 选择共享文件夹。程序检测已有记录，再询问是否导入本机聊天并开始同步。需要登录 Windows 后自动同步时，在界面中启用登录启动。
 4. 打开所选文件夹中的 `AI-ALL.txt`。其他 AI 只需读取或上传这一份文件。网页端上传的是当时的版本，读取新增消息时需要重新上传。
 
 归档是纯文本，保存已读取的用户和助手正文。请选择访问权限合适的文件夹。程序在本机读取和写入，原始记录保持只读。`.ai-plugin` 保存复原归档需要的数据库、同步状态以及外部连接器入口。停止或关闭单个 AI 后已保存的会话会保留。
 
 ## 在 AI 软件中接入共享记忆
 
-先打开 v0.2.0 或更新版 `AI-Plugin.exe`，选择归档文件夹并保存一次。之后同一台 Windows 电脑上的客户端可以复用这个目录。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信，无需配置服务器网址。同步程序可以独立在后台接收新记录。
+先打开 v0.3.0 或更新版 `AI-Plugin.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
 
 ### Codex 桌面客户端
 
-1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.2.0`，「稀疏路径」留空。
-2. 添加市场后安装 **AI-Plugin 共享记忆**，然后开一个新聊天。
-3. 可以直接问「在共享记忆里查我之前关于某个项目的记录」。插件提供 `search_shared_memory` 和 `shared_memory_status`。
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/ai-plugin`，「Git 引用」填 `v0.3.0`，「稀疏路径」留空。
+2. 安装或更新 **AI-Plugin 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
+3. 也可以开启插件安装后的设置引导，或在聊天中输入「打开共享文件夹设置」。在本机窗口确认后，再使用「在共享记忆里查我之前关于某个项目的记录」查询历史。
 
 Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://learn.chatgpt.com/docs/developer-commands)
 
 ```powershell
-codex plugin marketplace add ykljl/ai-plugin --ref v0.2.0
+codex plugin marketplace add ykljl/ai-plugin --ref v0.3.0
 codex plugin add ai-plugin@ai-plugin
 ```
+
+### 选择目录后会发生什么
+
+- **发现已有 AI-Plugin 归档**时，界面显示会话和消息数量，并询问是否导入本机聊天、与已有记录合并，再开始同步。
+- **未发现共享归档**时，界面询问是否导入本机已识别的聊天，在该目录建立归档并开始同步。
+- 取消时保留之前选定的文件夹。旧格式的归档会在迁移前备份。如果检测到旧同步器正在写这个文件夹，可以选择「仅连接已有归档」继续读取。
 
 ### Claude Code
 
@@ -54,7 +60,7 @@ claude plugin install ai-plugin@ai-plugin
 
 查询会返回选中的历史片段，客户端可将这些片段用于当前聊天。每次查询读取本机最新状态，AI 是否主动查询取决于客户端和当前任务。云端或网页客户端需要自身支持的连接方式才能访问本地记录。
 
-如果已有早期同步器持续写入兼容的 `AI-ALL.txt`，在新版窗口选择该文件所在目录并点击「仅保存设置」，即可通过 MCP 查阅原来的记录。
+如果已有早期同步器持续写入兼容的 `AI-ALL.txt`，可以用「仅连接已有归档」使 MCP 读取原来的记录。
 
 ## 同步范围
 
@@ -112,6 +118,8 @@ py -3.13 -B -m venv .venv
 | `ai_plugin/inbox.py` | 校验其他工具交给它的 JSON 快照。 |
 | `ai_plugin/storage.py` | 通过 SQLite 保存会话，再原子替换 `AI-ALL.txt`。 |
 | `ai_plugin/mcp.py`、`ai_plugin/stdio.py` | 响应本地 MCP 请求，读取实时归档并返回相关片段。 |
+| `ai_plugin/structured_settings.py`、`ai_plugin/setup_bridge.py` | 为 Codex 插件详情页提供设置按钮，并打开 Windows 设置窗口。 |
+| `ai_plugin/archive_setup.py` | 检测选定目录，确认后迁移旧文件和备份原始内容。 |
 | `ai_plugin/legacy_memory.py` | 只读解析兼容的旧版 `AI-ALL.txt`。 |
 | `.agents/plugins/marketplace.json`、`plugins/ai-plugin/` | 为 Codex 描述插件市场、读取工具和使用技能。 |
 

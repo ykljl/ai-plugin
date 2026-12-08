@@ -1,7 +1,7 @@
 """连接多个本地聊天来源，按固定间隔更新所选目录内的一份文本。"""
 
 from collections.abc import Callable  # 标准库可调用类型，用于桌面端请求后台停止。
-from contextlib import closing, contextmanager  # 标准库上下文工具，保证数据库和文件锁能释放。
+from contextlib import ExitStack, closing, contextmanager  # 标准库上下文工具，按顺序释放数据库和两代兼容锁。
 from datetime import UTC, datetime  # 标准库时间类型，用于同步状态的更新时间。
 import json  # 标准库 JSON 模块，保存可供桌面界面读取的同步状态。
 import msvcrt  # Windows 标准库，用文件锁避免同一目录有两个写入进程。
@@ -11,6 +11,7 @@ import sqlite3  # 标准库数据库模块，识别可以稍后重试的数据�
 import sys  # 标准库运行时模块，向命令行报告启动错误。
 import time  # 标准库时间模块，控制连续检查间隔。
 
+from .archive_setup import legacy_writer_guard  # 项目兼容锁，阻止旧同步器与新版同时写同一份归档。
 from .codex_source import CodexReader  # 项目连接器，读取 Codex 的普通和压缩会话。
 from .extra_sources import ClaudeReader, GeminiReader  # 项目连接器，读取两种命令行 AI 的日志。
 from .inbox import InboxReader  # 项目连接器，接收其他软件写入的本地 JSON 快照。
@@ -59,14 +60,19 @@ def _directory_lock(path: Path):
         yield
 
 
-def _prepare(output: Path, roots: dict[str, Path]) -> tuple[Path, Path]:
-    """验证目录彼此独立，并找出公开给用户的归档和本地状态目录。"""
-    for name, original in roots.items():
+def validate_destination(output: Path, roots: dict[str, Path] | None = None) -> None:
+    """只验证归档与原始日志目录彼此独立，选择文件夹时可以先执行。"""
+    destination = output.resolve()
+    locations = default_sources() if roots is None else roots
+    for name, original in locations.items():
         source = original.resolve()
         # Gemini 的根目录也包含 Antigravity，统一拒绝源与目标互相嵌套。
-        if output.is_relative_to(source) or source.is_relative_to(output):
+        if destination.is_relative_to(source) or source.is_relative_to(destination):
             raise ValueError(f"归档目录必须与 {name} 的原始数据目录分开。")
 
+
+def _prepare(output: Path) -> tuple[Path, Path]:
+    """为已验证的目录准备输出和状态路径，保护同名的其他文件。"""
     output.mkdir(parents=True, exist_ok=True)
     archive = output / ARCHIVE_NAME
     state = output / STATE_NAME
@@ -135,10 +141,16 @@ def run(
     if unknown:
         raise ValueError("存在无法识别的聊天来源。")
     readers = {name: factories[name](root.resolve()) for name, root in roots.items()}
-    archive, state = _prepare(output.resolve(), roots)
-    inbox = InboxReader(state / "inbox")
+    output = output.resolve()
+    validate_destination(output, roots)
 
-    with _directory_lock(state / "sync.lock"), closing(ArchiveStore(state / "archive.sqlite3")) as store:
+    with ExitStack() as stack:
+        # 导入和后台遵循相同的加锁顺序，避免新旧同步进程同时发布 AI-ALL.txt。
+        stack.enter_context(legacy_writer_guard(output))
+        archive, state = _prepare(output)
+        stack.enter_context(_directory_lock(state / "sync.lock"))
+        inbox = InboxReader(state / "inbox")
+        store = stack.enter_context(closing(ArchiveStore(state / "archive.sqlite3")))
         # 重启后从数据库重建发布稿，覆盖上次在提交后、发布前中断的情况。
         needs_export = True
         previous: dict[tuple[str, str], Transcript] = {}

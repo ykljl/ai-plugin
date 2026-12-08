@@ -68,8 +68,8 @@ def _section_messages(section: str) -> list[tuple[str, str, str, str, str]]:
     return result
 
 
-def read_legacy(output: Path) -> list[tuple[str, str, str, str, str]]:
-    """只读取选中目录的完整旧版归档，返回可供 MCP 过滤和搜索的消息。"""
+def read_archive_bytes(output: Path) -> bytes:
+    """读取选中目录下的普通归档文件，核对读取前后的文件版本和大小。"""
     path = output / ARCHIVE_NAME
     attributes = path.lstat()
     expected = _stamp(attributes)
@@ -81,7 +81,11 @@ def read_legacy(output: Path) -> list[tuple[str, str, str, str, str]]:
         data = handle.read(_MAX_ARCHIVE_BYTES + 1)
     if len(data) > _MAX_ARCHIVE_BYTES or _stamp(path.lstat()) != expected:
         raise OSError("旧版归档正在更新。")
+    return data
 
+
+def parse_legacy(data: bytes) -> list[tuple[str, str, str, str, str]]:
+    """验证旧版归档的同一份原始字节，并提取完整会话和消息。"""
     text = data.decode("utf-8").replace("\r\n", "\n")
     footer = _END.search(text)
     if not text.startswith(_HEADER) or footer is None:
@@ -105,3 +109,8 @@ def read_legacy(output: Path) -> list[tuple[str, str, str, str, str]]:
     if message_count != len(result):
         raise ValueError("旧版归档的消息数量不完整。")
     return result
+
+
+def read_legacy(output: Path) -> list[tuple[str, str, str, str, str]]:
+    """只读取选中目录的完整旧版归档，返回可供 MCP 过滤和搜索的消息。"""
+    return parse_legacy(read_archive_bytes(output))

@@ -1,5 +1,6 @@
 """通过本地 MCP 标准输入输出读取 AI-Plugin 的共享会话。"""
 
+from collections.abc import Callable  # 标准库可调用类型，描述由 Windows 程序提供的设置操作。
 from contextlib import closing  # 标准库上下文工具，读取完成后立即关闭数据库连接。
 import json  # 标准库 JSON 工具，读写一行一条的 JSON-RPC 消息。
 from pathlib import Path  # 标准库路径类型，定位用户选定的归档文件夹。
@@ -10,6 +11,7 @@ from typing import TextIO  # 标准库类型，说明 MCP 的输入输出是文�
 
 from . import __version__  # 项目版本号，供 MCP 客户端显示连接到的服务版本。
 from .storage import timestamp  # 项目共用时间转换，把旧版归档的时间统一为 UTC。
+from .structured_settings import settings_capability, settings_result, settings_tools  # 项目插件详情页设置协议。
 
 
 _MODERN_VERSION = "2026-07-28"
@@ -93,14 +95,14 @@ def _content(text: str, *, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
-def _legacy_rows(output: Path | None) -> list[tuple[str, str, str, str, str]]:
-    """数据库不存在时读取同一目录内经校验的旧版单文件归档。"""
+def _exported_rows(output: Path | None) -> list[tuple[str, str, str, str, str]]:
+    """数据库不存在时读取同一目录内经校验的共享文本。"""
     if output is None:
         raise FileNotFoundError
-    # 只有旧版归档才需要加载文本解析器，现有 SQLite 用户保持原查询路径。
-    from .legacy_memory import read_legacy
+    # 只有使用单文件的目录才需要文本解析，已有 SQLite 归档沿用常规查询。
+    from .archive_setup import read_exported_messages  # 项目导出文本兼容模块。
 
-    return read_legacy(output)
+    return read_exported_messages(output)
 
 
 def _status(output: Path | None) -> dict:
@@ -113,7 +115,7 @@ def _status(output: Path | None) -> dict:
         label = "同步数据库"
     except FileNotFoundError:
         try:
-            rows = _legacy_rows(output)
+            rows = _exported_rows(output)
         except FileNotFoundError:
             return _content("共享记录尚未准备好。请先在 AI-Plugin 桌面程序选择归档文件夹并开始同步。")
         conversations = len({(source, identifier) for source, identifier, *_ in rows})
@@ -158,7 +160,7 @@ def _search(output: Path | None, query: str, limit: int, source: str) -> dict:
     try:
         rows = _database_rows(output, folded, limit, source)
     except FileNotFoundError:
-        matches = (row for row in _legacy_rows(output)
+        matches = (row for row in _exported_rows(output)
                    if (not source or row[0] == source) and folded in row[4].casefold())
         recent = sorted(matches, key=lambda row: timestamp(row[3]), reverse=True)[:limit]
         rows = [(origin, identifier, role, date, _excerpt(text, folded))
@@ -203,7 +205,14 @@ def _error(identifier: int | str | None, code: int, message: str, data: dict | N
     return {"jsonrpc": "2.0", "id": identifier, "error": details}
 
 
-def _request(output: Path | None, message: object) -> dict | None:
+def _request(
+    output: Path | None,
+    message: object,
+    *,
+    open_setup: Callable[[], None] | None,
+    current_output: Callable[[], Path | None] | None,
+    setup_tools: list[dict],
+) -> dict | None:
     """处理单个 MCP 请求。通知没有 ID，收到后无需回复。"""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
         return _error(None, -32600, "Invalid request")
@@ -231,6 +240,10 @@ def _request(output: Path | None, message: object) -> dict | None:
             })
 
     capabilities = {"tools": {"listChanged": False}}
+    if open_setup is not None:
+        # Codex 用这里声明的设置扩展显示原生控件，旧版 MCP 客户端仍可调用设置工具。
+        location = "extensions" if modern else "experimental"
+        capabilities[location] = {"openai/settings": settings_capability()}
     if method == "initialize" and not modern:
         requested = params.get("protocolVersion")
         if not isinstance(requested, str):
@@ -242,12 +255,23 @@ def _request(output: Path | None, message: object) -> dict | None:
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": _TOOLS}
+        result = {"tools": _TOOLS + setup_tools}
     elif method == "tools/call":
         name, args = params.get("name"), params.get("arguments", {})
-        if name not in ("shared_memory_status", "search_shared_memory") or not isinstance(args, dict):
+        if not isinstance(args, dict):
             return _error(identifier, -32602, "Invalid tool name or arguments")
-        result = _tool(output, name, args)
+        if open_setup is not None and any(tool["name"] == name for tool in setup_tools):
+            result = settings_result(name, args, open_setup)
+        elif name in ("shared_memory_status", "search_shared_memory"):
+            try:
+                # 设置窗口可能在连接保持期间切换文件夹。每次查询都重新读取已保存的配置。
+                selected = current_output() if current_output is not None else output
+            except (OSError, ValueError):
+                result = _content("共享文件夹设置无法读取。请重新打开设置检查。", error=True)
+            else:
+                result = _tool(selected, name, args)
+        else:
+            return _error(identifier, -32602, "Invalid tool name or arguments")
     else:
         return _error(identifier, -32601, "Method not found")
 
@@ -259,8 +283,16 @@ def _request(output: Path | None, message: object) -> dict | None:
     return {"jsonrpc": "2.0", "id": identifier, "result": result}
 
 
-def serve(output: Path | None, reader: TextIO, writer: TextIO) -> int:
-    """从文本输入接收 MCP 交互，把协议回复逐行写出，EOF 时正常退出。"""
+def serve(
+    output: Path | None,
+    reader: TextIO,
+    writer: TextIO,
+    *,
+    open_setup: Callable[[], None] | None = None,
+    current_output: Callable[[], Path | None] | None = None,
+) -> int:
+    """持续响应 MCP 请求。桌面端可以提供打开设置与读取当前目录的回调。"""
+    setup_tools = settings_tools() if open_setup is not None else []
     while line := reader.readline(_MAX_LINE + 1):
         if len(line) > _MAX_LINE:
             while line and not line.endswith("\n"):
@@ -274,7 +306,8 @@ def serve(output: Path | None, reader: TextIO, writer: TextIO) -> int:
             except (ValueError, RecursionError):
                 response = _error(None, -32700, "Invalid JSON")
             else:
-                response = _request(output, request)
+                response = _request(output, request, open_setup=open_setup, current_output=current_output,
+                                    setup_tools=setup_tools)
         if response is not None:
             try:
                 # ASCII 转义也是合法 UTF-8 JSON，避免 Windows 的本地控制台编码影响协议内容。

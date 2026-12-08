@@ -89,6 +89,40 @@ class MemoryTests(unittest.TestCase):
         new_reply = self.exchange(rpc("tools/call", 3, name="search_shared_memory", arguments={"limit": 1}))[0]
         self.assertIn("> 共享的新消息", new_reply["result"]["content"][0]["text"])
 
+    def test_native_folder_setup_requires_the_user_window_and_reloads_selection(self) -> None:
+        """原生设置可在空配置下打开，已经连接的 MCP 在确认后读到新目录。"""
+        self.seed({("codex", "sample"): transcript(("user", "2026-12-01T00:00:00Z", "新目录的合成记录"))})
+        visible_selection = None
+        opens = []
+
+        def open_window():
+            """模拟用户打开本机窗口并在其中确认；协议请求本身不携带目录。"""
+            nonlocal visible_selection
+            opens.append(True)
+            visible_selection = self.output
+
+        messages = (
+            rpc("initialize", 1, protocolVersion="2025-11-25"),
+            rpc("server/discover", 2, _meta=PROTOCOL_META),
+            rpc("tools/call", 3, name="shared_folder_settings_read"),
+            rpc("tools/call", 4, name="shared_memory_status"),
+            rpc("tools/call", 5, name="open_shared_folder_settings", arguments={"path": "untrusted"}),
+            rpc("tools/call", 6, name="open_shared_folder_settings"),
+            rpc("tools/call", 7, name="search_shared_memory"),
+        )
+        incoming = StringIO("\n".join(map(json.dumps, messages)) + "\n")
+        outgoing = StringIO()
+        serve(None, incoming, outgoing, open_setup=open_window, current_output=lambda: visible_selection)
+        old, modern, layout, absent, refused, _, read = map(json.loads, outgoing.getvalue().splitlines())
+        self.assertIn("openai/settings", old["result"]["capabilities"]["experimental"])
+        self.assertIn("openai/settings", modern["result"]["capabilities"]["extensions"])
+        action = layout["result"]["structuredContent"]["layout"][0]["items"][0]
+        self.assertEqual(action, {"kind": "tool", "tool": "open_shared_folder_settings"})
+        self.assertIn("尚未准备好", absent["result"]["content"][0]["text"])
+        self.assertTrue(refused["result"]["isError"])
+        self.assertEqual(opens, [True])
+        self.assertIn("新目录的合成记录", read["result"]["content"][0]["text"])
+
     def test_search_is_bounded_and_quotes_history(self) -> None:
         """关键词大小写折叠、来源筛选、长文本截取和分行引用均正确。"""
         when = "2026-12-01T12:30:00Z"
@@ -150,6 +184,17 @@ class MemoryTests(unittest.TestCase):
         reply = self.exchange(rpc("tools/call", 1, name="search_shared_memory"))[0]
         self.assertTrue(reply["result"]["isError"])
         self.assertNotIn("保密示例内容", reply["result"]["content"][0]["text"])
+
+    def test_current_text_only_archive_can_connect_without_migration(self) -> None:
+        """仅连接复制出的新版 AI-ALL.txt 时，可以查询且不建库。"""
+        self.output.mkdir()
+        with closing(ArchiveStore(self.output.parent / "sample.sqlite3")) as store:
+            store.update({("codex", "sample"): transcript(("user", "", "单文件归档测试消息"))})
+            store.export(self.output / "AI-ALL.txt")
+        reply = self.exchange(rpc("tools/call", 1, name="search_shared_memory"))[0]
+        self.assertFalse(reply["result"]["isError"])
+        self.assertIn("单文件归档测试消息", reply["result"]["content"][0]["text"])
+        self.assertFalse(self.db.parent.exists())
 
 
 if __name__ == "__main__":

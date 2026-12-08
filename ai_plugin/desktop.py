@@ -5,14 +5,18 @@ from dataclasses import dataclass  # 标准库数据类，用于保存用户选�
 import json  # 标准库 JSON 工具，将本地设置保存为可读文件。
 import os  # 标准库操作系统工具，用于定位本地用户设置目录和同步文件写入。
 from pathlib import Path  # 标准库路径类型，用于处理 Windows 目录和 Unicode 文件名。
+import sqlite3  # 标准库 SQLite 接口，用于报告归档检查或导入失败。
 import subprocess  # 标准库进程工具，用于在独立后台进程中执行同步。
 import sys  # 标准库运行时工具，用于判断源码模式下是否能输出错误。
 import tempfile  # 标准库临时文件工具，用于原子更新本地设置文件。
+import time  # 标准库单调时钟，为后台进程正常停止设置等待上限。
 import tkinter as tk  # 标准库 GUI 模块，用于呈现目录选择和同步状态。
 from tkinter import filedialog, messagebox, ttk  # 标准库界面组件，提供原生目录对话框和控件。
 
 from . import app  # 项目同步模块，负责读取来源并持续生成 AI-ALL.txt。
+from .archive_setup import LegacySyncActiveError, inspect_folder, prepare_confirmed  # 项目归档设置模块，用于检查、迁移和识别旧同步任务。
 from .mcp import serve  # 项目 MCP 服务，向其他 AI 提供只读的共享记忆搜索。
+from .setup_bridge import folder_setup_opener, register_desktop  # 项目设置桥接，连接 Codex 按钮与本机窗口。
 from .stdio import mcp_streams  # 项目 Windows 管道适配，将客户端提供的管道作为 UTF-8 流。
 from .win_worker import (  # 项目 Windows 模块，提供后台控制和登录任务配置。
     WorkerControl,
@@ -93,11 +97,12 @@ class DesktopWindow:
         self.settings = _load_settings(settings_path)
         self.process: subprocess.Popen | None = None
         self.stopping = False
-        self.status = tk.StringVar(value="请选择保存聊天记录的文件夹。")
+        self.switching = False
+        self.status = tk.StringVar(value="请选择共享文件夹。")
         self.output = tk.StringVar(value=str(self.settings.output) if self.settings else "")
         self.auto_start = tk.BooleanVar(value=self.settings.start_at_login if self.settings else False)
 
-        root.title("AI-Plugin · 聊天归档")
+        root.title("AI-Plugin · 共享文件夹")
         root.minsize(560, 280)
         panel = ttk.Frame(root, padding=22)
         panel.grid(sticky="nsew")
@@ -105,7 +110,7 @@ class DesktopWindow:
         root.rowconfigure(0, weight=1)
         panel.columnconfigure(0, weight=1)
         ttk.Label(panel, text="聊天归档", font=("Microsoft YaHei UI", 18)).grid(columnspan=2, sticky="w")
-        ttk.Label(panel, text="归档文件夹").grid(row=1, column=0, sticky="w", pady=(16, 4))
+        ttk.Label(panel, text="共享文件夹").grid(row=1, column=0, sticky="w", pady=(16, 4))
         ttk.Entry(panel, textvariable=self.output, state="readonly").grid(row=2, column=0, sticky="ew")
         self.choose_button = ttk.Button(panel, text="选择…", command=self.choose_output)
         self.choose_button.grid(row=2, column=1, padx=(8, 0))
@@ -120,63 +125,179 @@ class DesktopWindow:
         self.stop_button.grid(row=0, column=1, padx=8)
         self.open_button = ttk.Button(buttons, text="打开 AI-ALL.txt", command=self.open_archive)
         self.open_button.grid(row=0, column=2)
-        self.save_button = ttk.Button(buttons, text="仅保存设置", command=self.save_configuration)
+        self.save_button = ttk.Button(buttons, text="仅连接已有归档", command=self.connect_existing)
         self.save_button.grid(row=0, column=3, padx=(8, 0))
         ttk.Label(panel, textvariable=self.status, wraplength=500).grid(row=5, column=0, columnspan=2, sticky="w")
         self.refresh()
 
     def choose_output(self) -> None:
-        """让用户通过 Windows 目录对话框明确选择聊天归档位置。"""
-        selected = filedialog.askdirectory(
+        """选择目录并从中检查已有归档，在用户确认后再切换同步。"""
+        if self.switching or self.stopping:
+            return
+        selected = self._select_folder("选择共享文件夹")
+        if selected:
+            self._confirm_start(Path(selected))
+
+    def _select_folder(self, title: str) -> str:
+        """打开 Windows 文件夹选择器，取消时返回空字符串。"""
+        return filedialog.askdirectory(
             parent=self.root,
-            title="选择保存合并聊天记录的文件夹",
+            title=title,
             initialdir=self.output.get() or str(Path.home()),
             mustexist=True,
         )
-        if selected:
-            self.output.set(str(Path(selected).resolve()))
-            self.status.set("请确认目录后保存并启动。")
 
-    def save_configuration(self) -> bool:
-        """验证目录并应用登录选项，保存成功时返回 True。"""
+    def _confirm_start(self, candidate: Path) -> None:
+        """检查目标目录，按现有记录给出确认提示，再准备正式同步。"""
         try:
-            if not self.output.get():
-                raise ValueError("请先选择归档文件夹。")
-            output = Path(self.output.get())
-            if not output.is_dir():
-                raise ValueError("归档位置不可用。请选择一个存在的文件夹。")
-            settings = DesktopSettings(output, self.auto_start.get())
-            was_enabled = bool(self.settings and self.settings.start_at_login)
-            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
-            if settings.start_at_login or was_enabled:
-                set_login_startup(self.settings_path, settings.start_at_login)
+            output = candidate.resolve(strict=True)
+            app.validate_destination(output)
+            inspection = inspect_folder(output)
+            if inspection.kind == "unrecognized":
+                raise ValueError("此文件夹的同名归档无法识别。请选择另一个文件夹。")
+            if inspection.kind == "empty":
+                title = "导入聊天记录"
+                prompt = "此文件夹还没有共享聊天记录。\n\n是否导入本机可读取的聊天记录，并在此处开始同步？"
+            else:
+                title = "合并聊天记录"
+                prompt = (
+                    f"检测到已有归档，共 {inspection.conversations} 个会话、{inspection.messages} 条消息。\n\n"
+                    "是否导入本机可读取的聊天记录，合并到此文件夹并开始同步？"
+                )
+            if self.settings and self.settings.output != output and self.control.running():
+                prompt += "\n\n确认后会把当前同步切换到此文件夹。"
+            if not messagebox.askyesno(title, f"{output}\n\n{prompt}", default=messagebox.NO, parent=self.root):
+                return
+            if self.settings and self.settings.output == output and self.control.running():
+                self.status.set("此文件夹正在同步。")
+                return
             try:
-                _save_settings(self.settings_path, settings)
-            except OSError:
-                # 设置无法持久化时恢复登录任务，避免下次启动读取不同的配置。
-                if was_enabled != settings.start_at_login:
-                    set_login_startup(self.settings_path, was_enabled)
-                raise
-            self.settings = settings
-            self.status.set("设置已保存。")
-            return True
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            messagebox.showerror("保存设置失败", str(error), parent=self.root)
-            return False
+                prepare_confirmed(output)
+            except LegacySyncActiveError:
+                self._confirm_existing(
+                    output,
+                    "这个文件夹已有旧同步任务在更新。是否连接该归档，让共享记忆随原任务更新？",
+                )
+                return
+            self._switch_to(DesktopSettings(output, self.auto_start.get()), start_sync=True)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            messagebox.showerror("无法设置共享文件夹", str(error), parent=self.root)
 
-    def start(self) -> None:
-        """保存配置后启动独立后台进程，使关闭窗口不会停止同步。"""
-        if not self.save_configuration():
+    def connect_existing(self) -> None:
+        """让用户选择一个可读取的归档并确认仅连接它。"""
+        if self.switching or self.stopping:
+            return
+        selected = self._select_folder("选择已有归档的文件夹")
+        if not selected:
             return
         try:
-            self.process = subprocess.Popen(
-                launch_command("--scheduled", "--settings", str(self.settings_path)),
-                cwd=application_directory(),
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-            self.status.set("正在启动后台同步…")
+            output = Path(selected).resolve(strict=True)
+            app.validate_destination(output)
+            if inspect_folder(output).kind not in ("current", "legacy"):
+                raise ValueError("此文件夹没有可识别的共享归档。请使用「选择…」导入记录并开始同步。")
+            self._confirm_existing(output, "是否把此归档设为共享记忆？")
+        except (OSError, ValueError, sqlite3.Error) as error:
+            messagebox.showerror("无法连接归档", str(error), parent=self.root)
+
+    def _confirm_existing(self, output: Path, prompt: str) -> None:
+        """在用户同意后连接已有归档，此模式关闭本程序的登录同步。"""
+        if self.control.running():
+            prompt += "\n\n确认后会停止 AI-Plugin 当前的同步。"
+        if messagebox.askyesno("仅连接已有归档", f"{output}\n\n{prompt}", default=messagebox.NO, parent=self.root):
+            self._switch_to(DesktopSettings(output), start_sync=False)
+
+    def _persist_settings(self, settings: DesktopSettings) -> None:
+        """保存配置和登录启动选项，文件保存失败时恢复原来的登录选项。"""
+        was_enabled = bool(self.settings and self.settings.start_at_login)
+        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        if settings.start_at_login or was_enabled:
+            set_login_startup(self.settings_path, settings.start_at_login)
+        try:
+            _save_settings(self.settings_path, settings)
+        except OSError:
+            if was_enabled != settings.start_at_login:
+                set_login_startup(self.settings_path, was_enabled)
+            raise
+        self.settings = settings
+
+    def _launch_worker(self) -> None:
+        """从已保存的配置启动后台进程，关闭窗口不会停止同步。"""
+        self.process = subprocess.Popen(
+            launch_command("--scheduled", "--settings", str(self.settings_path)),
+            cwd=application_directory(),
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+
+    def _switch_to(self, settings: DesktopSettings, *, start_sync: bool) -> None:
+        """用户确认后等待旧进程退出，再保存新共享目录并选择启动模式。"""
+        if not self.control.running() and (self.process is None or self.process.poll() is not None):
+            self._apply_selection(settings, start_sync=start_sync, was_running=False)
+            return
+        self.switching = True
+        self.status.set("正在等待当前同步完成，随后切换共享文件夹…")
+        deadline = time.monotonic() + 12
+        stop_sent = False
+
+        def wait_for_previous_worker() -> None:
+            """用 Tk 定时回调等待旧进程完成写入，避免卡住窗口。"""
+            nonlocal stop_sent
+            try:
+                running = self.control.running()
+                process_alive = self.process is not None and self.process.poll() is None
+                if not running and not process_alive:
+                    self.switching = False
+                    self._apply_selection(settings, start_sync=start_sync, was_running=True)
+                    return
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("当前同步尚未停止，共享文件夹设置仍使用原目录。")
+                if running and not stop_sent:
+                    stop_sent = self.control.request_stop()
+                self.root.after(100, wait_for_previous_worker)
+            except OSError as error:
+                self.switching = False
+                self.status.set("共享文件夹切换失败。")
+                messagebox.showerror("共享文件夹切换失败", str(error), parent=self.root)
+
+        wait_for_previous_worker()
+
+    def _apply_selection(self, settings: DesktopSettings, *, start_sync: bool, was_running: bool) -> None:
+        """应用新选择，后台无法启动时尽量恢复并重新启动原配置。"""
+        previous = self.settings
+        saved = False
+        try:
+            self._persist_settings(settings)
+            saved = True
+            if start_sync:
+                self._launch_worker()
+            self.output.set(str(settings.output))
+            self.auto_start.set(settings.start_at_login)
+            self.status.set("正在启动后台同步…" if start_sync else "已连接共享归档，可在插件中查阅。")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            messagebox.showerror("启动失败", str(error), parent=self.root)
+            try:
+                if saved:
+                    if previous is not None:
+                        self._persist_settings(previous)
+                    else:
+                        if settings.start_at_login:
+                            set_login_startup(self.settings_path, False)
+                        self.settings_path.unlink(missing_ok=True)
+                        self.settings = None
+                if was_running and previous is not None:
+                    self._launch_worker()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self.status.set("无法恢复原同步，请检查共享文件夹设置。")
+            else:
+                self.status.set("共享文件夹设置未切换。")
+            messagebox.showerror("共享文件夹设置失败", str(error), parent=self.root)
+
+    def start(self) -> None:
+        """对当前目录执行同一套导入确认，或在首次使用时打开选择器。"""
+        if self.switching or self.stopping:
+            return
+        if self.output.get():
+            self._confirm_start(Path(self.output.get()))
+        else:
+            self.choose_output()
 
     def stop(self) -> None:
         """通知后台完成当前一轮后退出，保持当前归档内容。"""
@@ -199,22 +320,23 @@ class DesktopWindow:
         """更新按钮和后台状态。等待系统事件时，将控制权还给 Tk 事件循环。"""
         try:
             running = self.control.running()
-            starting = self.process is not None and self.process.poll() is None
-            if running and not self.stopping:
+            starting = not running and self.process is not None and self.process.poll() is None
+            if running and not self.stopping and not self.switching:
                 self.status.set("同步正在运行。关闭本窗口后，后台会继续写入 AI-ALL.txt。")
             elif self.stopping and not running:
                 self.stopping = False
                 self.status.set("后台同步已停止。")
             if self.process is not None and self.process.poll() is not None:
-                if self.process.returncode and not self.stopping:
+                if self.process.returncode and not self.stopping and not self.switching:
                     self.status.set("后台进程已退出。请检查归档目录是否可写，再重新启动。")
                 self.process = None
-            can_configure = not running and not starting
-            self.choose_button.configure(state="normal" if can_configure else "disabled")
+            can_choose = not starting and not self.stopping and not self.switching
+            can_configure = can_choose and not running
+            self.choose_button.configure(state="normal" if can_choose else "disabled")
             self.login_check.configure(state="normal" if can_configure else "disabled")
             self.start_button.configure(state="normal" if can_configure else "disabled")
-            self.save_button.configure(state="normal" if can_configure else "disabled")
-            self.stop_button.configure(state="normal" if running and not self.stopping else "disabled")
+            self.save_button.configure(state="normal" if can_choose else "disabled")
+            self.stop_button.configure(state="normal" if running and not self.stopping and not self.switching else "disabled")
             target_exists = bool(self.output.get()) and (Path(self.output.get()) / "AI-ALL.txt").is_file()
             self.open_button.configure(state="normal" if target_exists else "disabled")
         except OSError:
@@ -222,15 +344,17 @@ class DesktopWindow:
         self.root.after(350, self.refresh)
 
 
-def _run_gui(settings_path: Path) -> int:
+def _run_gui(settings_path: Path, *, choose_folder: bool = False) -> int:
     """启动窗口并在关闭后返回，不干扰独立运行的后台进程。"""
     root = tk.Tk()
     try:
-        DesktopWindow(root, settings_path)
+        window = DesktopWindow(root, settings_path)
     except (OSError, ValueError) as error:
         messagebox.showerror("读取 AI-Plugin 设置失败", str(error), parent=root)
         root.destroy()
         return 2
+    if choose_folder:
+        root.after_idle(window.choose_output)
     root.mainloop()
     return 0
 
@@ -250,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--watch", type=Path, metavar="OUTPUT", help="持续同步指定目录")
     modes.add_argument("--once", type=Path, metavar="OUTPUT", help="同步一轮后退出")
     modes.add_argument("--mcp", action="store_true", help="读取所选归档并提供本地 MCP 服务")
+    modes.add_argument("--setup", action="store_true", help="打开共享文件夹选择器")
     modes.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--settings", type=Path, help="指定独立的设置文件位置")
     parser.add_argument("--source", metavar="NAME=PATH", action="append", help="指定独立的来源，可重复")
@@ -265,12 +390,15 @@ def main(argv: list[str] | None = None) -> int:
             sources[name] = Path(path).resolve()
     try:
         if args.mcp:
-            settings = _load_settings(settings_path)
-            if settings is None:
-                raise ValueError("请先在 AI-Plugin 中选择并保存归档文件夹。")
-            # STDIO 是客户端与程序间的私有管道。这个模式不打开窗口，也不会启动同步写入器。
+            def selected_output() -> Path | None:
+                """读取最后一次经过用户确认的设置，未设置时仍然提供设置入口。"""
+                settings = _load_settings(settings_path)
+                return settings.output if settings is not None else None
+
+            # 未点击设置按钮时只启动 MCP。目录改变后，同一个 MCP 连接也会读到新路径。
             with mcp_streams() as (reader, writer):
-                return serve(settings.output, reader, writer)
+                return serve(None, reader, writer, open_setup=folder_setup_opener(settings_path),
+                             current_output=selected_output)
         if args.once is not None:
             return app.run(args.once.resolve(), once=True, sources=sources)
         if args.watch is not None:
@@ -280,7 +408,8 @@ def main(argv: list[str] | None = None) -> int:
             if settings is None:
                 return 2
             return _worker(settings.output, settings_path, sources)
-        return _run_gui(settings_path)
+        register_desktop(settings_path)
+        return _run_gui(settings_path, choose_folder=args.setup)
     except (OSError, ValueError, RuntimeError) as error:
         if sys.stderr is not None:
             print(error, file=sys.stderr)
