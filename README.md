@@ -39,7 +39,7 @@ MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 ### Codex 桌面客户端
 
-1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/memoryhub`，「Git 引用」填 `v0.7.0`，「稀疏路径」留空。
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/memoryhub`，「Git 引用」填 `v0.8.0`，「稀疏路径」留空。
 2. 安装或更新 **MemoryHub 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 3. 也可以开启插件安装后的设置引导，或在聊天中输入「打开共享文件夹设置」。在本机窗口确认后，再使用「在共享记忆里查我之前关于某个项目的记录」查询历史。
 
