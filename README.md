@@ -23,6 +23,8 @@ AI-Plugin 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://learn.chatgpt.com/docs/developer-commands)
 
+如果已经把 `ai-plugin` 市场固定到 `v0.2.0`，先在市场列表移除那条旧来源，再添加下方的版本。也可以先执行 `codex plugin marketplace remove ai-plugin`。
+
 ```powershell
 codex plugin marketplace add ykljl/ai-plugin --ref v0.3.0
 codex plugin add ai-plugin@ai-plugin
