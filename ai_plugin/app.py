@@ -3,6 +3,7 @@
 from collections.abc import Callable  # 标准库可调用类型，用于桌面端请求后台停止。
 from contextlib import ExitStack, closing, contextmanager  # 标准库上下文工具，按顺序释放数据库和两代兼容锁。
 from datetime import UTC, datetime  # 标准库时间类型，用于同步状态的更新时间。
+import errno  # 标准库错误编号，用于区分 Windows 共享锁被占用和其他读取错误。
 import json  # 标准库 JSON 模块，保存可供桌面界面读取的同步状态。
 import msvcrt  # Windows 标准库，用文件锁避免同一目录有两个写入进程。
 import os  # 标准库系统模块，读取 Codex 和 Claude Code 的可选目录配置。
@@ -59,6 +60,25 @@ def _directory_lock(path: Path):
             raise OSError("所选目录已有一个 MemoryHub 同步进程。") from error
         # 关闭文件句柄时由 Windows 释放锁，退出进程后也能重新启动。
         yield
+
+
+def archive_sync_running(output: Path) -> bool:
+    """探测已有归档写入锁，支持桌面后台与命令行 watch 两种入口。"""
+    state = output / STATE_NAME
+    path = state / "sync.lock"
+    if state.is_symlink() or state.is_junction() or path.is_symlink() or path.is_junction():
+        return False
+    try:
+        with path.open("r+b") as handle:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as error:
+                if error.errno in (errno.EACCES, errno.EDEADLK):
+                    return True
+                raise
+    except (FileNotFoundError, PermissionError):
+        return False
+    return False
 
 
 def validate_destination(output: Path, roots: dict[str, Path] | None = None) -> None:
@@ -190,6 +210,9 @@ def run(
                 "conversation_count": conversations,
                 "message_count": messages,
                 "pending_by_source": pending,
+                # 只有当前扫描实际发现聊天的来源才显示实时同步。
+                "observed_sources": sorted({name for (name, _), chat in snapshots.items() if chat.messages}),
+                "watching": not once,
                 "export_error": failure,
                 "style_error": style_error,
             }

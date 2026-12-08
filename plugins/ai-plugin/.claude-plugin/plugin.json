@@ -1,6 +1,6 @@
 {
   "name": "ai-plugin",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "displayName": "MemoryHub 共享记忆",
   "description": "在 Windows 设置共享文件夹，并通过本地 MCP 检索聊天记录。",
   "author": {

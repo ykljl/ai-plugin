@@ -15,6 +15,7 @@ from .source import (  # 本项目源读取模块，复用同步记录格式和�
     _fingerprint,
     _is_real_directory,
     _is_reparse_point,
+    metadata_label,
 )
 
 
@@ -28,7 +29,7 @@ _LEGACY_ROLES = {"user_message": "user", "agent_message": "assistant"}
 _VISIBLE_PHASES = (None, "commentary", "final_answer")
 # 许多行是工具输出或内部事件。先按字节筛选，再解析可能属于聊天的行。
 _CHAT_MARKERS = (b'"session_meta"', b'"item_completed"', b'"user_message"',
-                 b'"agent_message"', b'"task_started"', b'"turn_started"')
+                 b'"agent_message"', b'"task_started"', b'"turn_started"', b'"turn_context"')
 _CHECK_BYTES = 256
 
 
@@ -53,6 +54,9 @@ class _Rollout:
     identifier: str | None = None
     history_mode: str | None = None
     current_turn: str | None = None
+    project: str = ""
+    current_model: str = ""
+    model_turn: str | None = None
     records: list[_Message] = field(default_factory=list)
     item_ids: set[str] = field(default_factory=set)
     transcript: Transcript | None = None
@@ -167,6 +171,7 @@ class CodexReader:
 
             start_offset = state.offset
             before_count = len(state.records)
+            before_project = state.project
             handle.seek(start_offset)
             incomplete = False
             while handle.tell() < size and state.accepted is not False:
@@ -195,7 +200,7 @@ class CodexReader:
 
         state.fingerprint = fingerprint
         state.pending = incomplete or state.accepted is None
-        if state.accepted and (state.transcript is None or len(state.records) != before_count):
+        if state.accepted and (state.transcript is None or len(state.records) != before_count or state.project != before_project):
             state.transcript = self._build_transcript(state, path.name)
         self._files[path] = state
         return state
@@ -266,6 +271,15 @@ class CodexReader:
             )
             state.identifier = identifier if state.accepted else None
             state.history_mode = payload.get("history_mode")
+            state.project = metadata_label(payload.get("cwd"))
+            return True
+
+        if row.get("type") == "turn_context" and isinstance(payload, dict):
+            # 每轮上下文记录该轮真实使用的模型，同一会话切换模型时分别归类。
+            turn = payload.get("turn_id")
+            state.model_turn = turn if isinstance(turn, str) else state.current_turn
+            state.current_model = metadata_label(payload.get("model"), 100)
+            state.project = state.project or metadata_label(payload.get("cwd"))
             return True
 
         if row.get("type") != "event_msg" or not isinstance(payload, dict):
@@ -287,6 +301,8 @@ class CodexReader:
             if phase in _VISIBLE_PHASES and isinstance(text, str) and text.strip():
                 role = _LEGACY_ROLES[event_type]
                 message = {"role": role, "text": text, "created_at": timestamp, "step_index": None}
+                if role == "assistant" and state.current_model and state.model_turn == turn_id:
+                    message["model"] = state.current_model
                 state.records.append(_Message(message, False, turn_id))
         return True
 
@@ -313,6 +329,8 @@ class CodexReader:
                 return
             state.item_ids.add(item_id)
         message = {"role": role, "text": text, "created_at": timestamp, "step_index": None}
+        if role == "assistant" and state.current_model and state.model_turn == turn_id:
+            message["model"] = state.current_model
         state.records.append(_Message(message, True, turn_id))
 
     def _build_transcript(self, state: _Rollout, filename: str) -> Transcript | None:
@@ -320,4 +338,4 @@ class CodexReader:
         modern = {(record.turn_id, record.data["role"]) for record in state.records if record.modern}
         messages = [record.data for record in state.records
                     if record.modern or (record.turn_id, record.data["role"]) not in modern]
-        return Transcript(messages, filename) if messages else None
+        return Transcript(messages, filename, project=state.project) if messages else None

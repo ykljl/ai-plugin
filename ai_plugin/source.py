@@ -22,6 +22,16 @@ class Transcript:
     messages: list[dict]
     source_file: str
     account: str | None = None  # 来源明确提供账号时才填写，旧会话保持未知。
+    project: str = ""  # 稳定的项目名或路径，缺失时由浏览器显示为未识别。
+
+
+
+def metadata_label(value: object, limit: int = 512) -> str:
+    """取可显示的单行元数据。忽略不存在的值，限制长度并清理控制字符。"""
+    if not isinstance(value, str):
+        return ""
+    text = "".join(" " if category(char).startswith("C") else char for char in value[:limit * 2])
+    return text.strip()[:limit]
 
 
 def normalize_account(value: object) -> str:
@@ -238,6 +248,7 @@ class SourceReader:
         last_message_step = -1
         last_message_time = None
         found_record = False
+        project = ""
 
         # 以二进制模式迭代行，可以判断最后一行的换行符是否已经写完。
         with path.open("rb") as handle:
@@ -256,6 +267,9 @@ class SourceReader:
                 if not isinstance(record, dict):
                     raise _IncompleteFile
                 found_record = True
+                # 只采用日志明确提供的项目路径或名称。没有项目元数据时保留空值。
+                if not project:
+                    project = metadata_label(record.get("cwd")) or metadata_label(record.get("project"))
 
                 # bool 是 int 的子类，直接检查类型可避免把 True 误当步骤编号 1。
                 raw_index = record.get("step_index")
@@ -276,6 +290,8 @@ class SourceReader:
                 raw_created_at = record.get("created_at")
                 created_at = raw_created_at if isinstance(raw_created_at, str) else None
                 message = {"role": role, "text": text, "created_at": created_at, "step_index": step_index}
+                if role == "assistant" and (model := metadata_label(record.get("model"), 100)):
+                    message["model"] = model
                 truncated_fields = record.get("truncated_fields")
                 if isinstance(truncated_fields, list) and "content" in truncated_fields:
                     message["truncated"] = True
@@ -296,7 +312,7 @@ class SourceReader:
         if _is_reparse_point(latest_attributes) or _fingerprint(latest_attributes) != fingerprint:
             raise _IncompleteFile
         snapshot = _Snapshot(
-            fingerprint, Transcript(messages, path.name), last_step, last_message_step, last_message_time
+            fingerprint, Transcript(messages, path.name, project=project), last_step, last_message_step, last_message_time
         )
         self._cache[path] = snapshot
         return snapshot

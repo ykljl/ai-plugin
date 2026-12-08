@@ -1,5 +1,11 @@
 # 更新日志
 
+## [0.8.0](https://github.com/ykljl/memoryhub/releases/tag/v0.8.0)
+
+- 「聊天记忆聚合来源」新增聚合状态和同步状态，账号可双击原位填写。
+- 双击平台打开项目和会话。项目按消息数排行，支持按模型、月份筛选和查看正文。
+- 保存来源日志中明确记录的项目与模型，兼容旧库和单文件备份。
+
 ## [0.7.0](https://github.com/ykljl/memoryhub/releases/tag/v0.7.0)
 
 - 项目改名为 MemoryHub。新版 Windows 入口是 `MemoryHub.exe`，并继续使用已有归档、账号标注和同步设置。

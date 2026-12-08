@@ -8,7 +8,7 @@ from dataclasses import dataclass  # 标准库数据类工具，记录已验证�
 from datetime import datetime  # 标准库日期时间类，用来验证可选消息时间。
 from pathlib import Path  # 标准库路径类型，检测并遍历接入目录。
 
-from .source import Transcript, normalize_account  # 本项目统一会话类型，供同步器存入同一份归档。
+from .source import Transcript, metadata_label, normalize_account  # 本项目统一会话类型，供同步器存入同一份归档。
 
 
 _MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
@@ -60,6 +60,8 @@ def _decode_snapshot(data: bytes, name: str) -> tuple[ConversationKey, Transcrip
     if not isinstance(records, list):
         raise ValueError("消息必须是列表。")
 
+    project = metadata_label(payload.get("project"))
+    default_model = metadata_label(payload.get("model"), 100)
     messages = []
     for record in records:
         if not isinstance(record, dict):
@@ -76,16 +78,14 @@ def _decode_snapshot(data: bytes, name: str) -> tuple[ConversationKey, Transcrip
 
         # JSON 转义可以表示孤立代理字符。提前验证，防止坏输入阻断合并文件写入。
         text.encode("utf-8")
-        messages.append({
-            "role": role,
-            "text": text,
-            "created_at": created_at,
-            "step_index": None,
-        })
+        message = {"role": role, "text": text, "created_at": created_at, "step_index": None}
+        if role == "assistant" and (model := metadata_label(record.get("model"), 100) or default_model):
+            message["model"] = model
+        messages.append(message)
 
     # 账号由连接器声明，仅用于显示。可选字段让既有快照无需修改。
     account = normalize_account(payload["account"]) if "account" in payload else None
-    return (source, identifier), Transcript(messages, name, account)
+    return (source, identifier), Transcript(messages, name, account, project)
 
 
 class InboxReader:

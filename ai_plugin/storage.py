@@ -10,7 +10,7 @@ from pathlib import Path  # 标准库路径类型，定位归档目标和临时�
 import sqlite3  # 标准库数据库模块，在本机按会话保存快照。
 from tempfile import NamedTemporaryFile  # 标准库临时文件工厂，生成独立的临时路径。
 
-from .source import Transcript  # 项目会话数据类型，各读取器返回同一种结构。
+from .source import Transcript, metadata_label  # 项目会话数据类型，各读取器返回同一种结构。
 from .style_profile import ARCHIVE_HEADER, STYLE_END, STYLE_START, read_style  # 项目风格档案及其便携格式。
 
 
@@ -141,6 +141,18 @@ class ArchiveStore:
                 )
                 """
             )
+            self.connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS conversation_details (
+                    source TEXT NOT NULL,
+                    conversation_id TEXT NOT NULL,
+                    project TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    models TEXT NOT NULL,
+                    PRIMARY KEY (source, conversation_id)
+                )
+                """
+            )
         except BaseException:
             self.connection.close()
             raise
@@ -160,7 +172,7 @@ class ArchiveStore:
             for key, transcript in snapshots.items():
                 history = self._saved_messages("imported_history", key)
                 messages = _merge_messages(history, transcript.messages) if history else transcript.messages
-                self._save_conversation(key, messages)
+                self._save_conversation(key, messages, transcript.project)
                 if transcript.account is not None:
                     # 两个标注互相矛盾时保留空标记，避免把合并记录归到某个账号。
                     self.connection.execute(
@@ -199,7 +211,7 @@ class ArchiveStore:
         saved = self.connection.execute(query, key).fetchone()
         return json.loads(saved[0]) if saved else []
 
-    def _save_conversation(self, key: tuple[str, str], messages: list[dict]) -> None:
+    def _save_conversation(self, key: tuple[str, str], messages: list[dict], project: str = "") -> None:
         """用已经合并好的消息更新单个索引项和正文，交由调用方统一提交事务。"""
         latest = max((timestamp(message.get("created_at")) for message in messages), default="")
         self.connection.execute(
@@ -212,6 +224,22 @@ class ArchiveStore:
             WHERE conversations.messages != excluded.messages
             """,
             (*key, latest, len(messages), _payload(messages)),
+        )
+
+        # 单独保存可浏览的元数据，列表查询无需逐条读取或解码整个聊天正文。
+        title = next((message["text"] for message in messages if message["role"] == "user"), "")
+        models = sorted({model for message in messages if (model := metadata_label(message.get("model"), 100))})
+        self.connection.execute(
+            """
+            INSERT INTO conversation_details VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (source, conversation_id) DO UPDATE SET
+                project = coalesce(nullif(excluded.project, ''), conversation_details.project),
+                title = excluded.title,
+                models = excluded.models
+            WHERE (excluded.project != '' AND conversation_details.project != excluded.project)
+               OR conversation_details.title != excluded.title OR conversation_details.models != excluded.models
+            """,
+            (*key, metadata_label(project), metadata_label(title, 120), json.dumps(models, ensure_ascii=False)),
         )
 
     def counts(self) -> tuple[int, int]:

@@ -9,7 +9,11 @@ import time  # 标准库时间模块，用于截止时间和轮询。
 import unittest  # 标准库测试框架，验证输出和错误路径。
 from uuid import uuid4  # 标准库 UUID 生成函数，给每个合成会话合法编号。
 
-from ai_plugin.app import run  # 项目运行入口，测试实际使用的持续同步流程。
+from ai_plugin.app import archive_sync_running, run  # 项目运行入口，测试实际使用的持续同步流程。
+
+
+from ai_plugin.conversation_browser import ConversationBrowser  # 项目浏览层，用于验证归档后的元数据。
+from ai_plugin.source_inventory import observed_sources, sync_state  # 项目状态读取与显示规则。
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +43,7 @@ class SyncTests(unittest.TestCase):
             ag_log.parent.mkdir(parents=True)
 
             # Codex 使用会话头和已经呈现给用户的 item_completed 项。
-            append_json(codex_log, {"type": "session_meta", "payload": {"id": identifier, "source": "vscode"}})
+            append_json(codex_log, {"type": "session_meta", "payload": {"id": identifier, "source": "vscode", "cwd": str(root / "demo-project")}})
             append_json(codex_log, {
                 "type": "event_msg", "timestamp": DATE,
                 "payload": {"type": "item_completed", "item": {
@@ -57,6 +61,7 @@ class SyncTests(unittest.TestCase):
                 worker = pool.submit(run, output, sources=roots, stop_requested=stop.is_set)
                 try:
                     self.wait_for_text(archive, ("Codex 原始消息", "Antigravity 原始消息"), worker)
+                    append_json(codex_log, {"type": "turn_context", "payload": {"model": "codex-test"}})
                     append_json(codex_log, {
                         "type": "event_msg", "timestamp": DATE,
                         "payload": {"type": "item_completed", "item": {
@@ -65,7 +70,8 @@ class SyncTests(unittest.TestCase):
                         }},
                     })
                     append_json(ag_log, {
-                        "type": "PLANNER_RESPONSE", "content": "Antigravity 新增回复", "step_index": 1, "created_at": DATE,
+                        "type": "PLANNER_RESPONSE", "content": "Antigravity 新增回复", "step_index": 1,
+                        "created_at": DATE, "model": "antigravity-test",
                     })
                     inbox = output / ".ai-plugin" / "inbox"
                     (inbox / "test.json").write_text(json.dumps({
@@ -81,10 +87,22 @@ class SyncTests(unittest.TestCase):
                     (output / "AI-STYLE.md").write_text("简洁、先给结论", encoding="utf-8")
                     styled = self.wait_for_text(archive, ("简洁、先给结论", "Codex 新增回复"), worker)
                     self.assertLess(styled.index("简洁、先给结论"), styled.index("聊天正文"))
+                    # 查看平台索引和后台状态。项目及模型来自实际日志字段。
+                    session, = ConversationBrowser(output, "codex").sessions()
+                    self.assertEqual((session.title, session.count, session.models), ("Codex 原始消息", 2, ("codex-test",)))
+                    self.assertEqual(session.project, str(root / "demo-project"))
+                    ag_session, = ConversationBrowser(output, "antigravity").sessions()
+                    self.assertEqual((ag_session.project, ag_session.models), ("", ("antigravity-test",)))
+                    self.assertTrue(archive_sync_running(output))
+                    self.assertIn("codex", observed_sources(output))
+                    self.assertEqual(sync_state(True, True), "实时同步中")
                 finally:
                     stop.set()
                 self.assertEqual(worker.result(timeout=5), 0)
 
+            self.assertFalse(archive_sync_running(output))
+            self.assertEqual(sync_state(False, True), "已停止同步")
+            self.assertEqual(sync_state(False, False), "未同步")
             # 关闭两个原始来源后，数据库保存的会话仍能从同一个目录恢复。
             self.assertEqual(run(output, once=True, sources={}), 0)
             self.assertIn("Codex 新增回复", archive.read_text(encoding="utf-8"))

@@ -13,6 +13,7 @@ from .source import (  # 项目内的 Antigravity 读取模块，复用会话数
     _fingerprint,
     _is_real_directory,
     _is_reparse_point,
+    metadata_label,
 )
 
 
@@ -75,14 +76,17 @@ def _jsonl(handle: BinaryIO) -> Iterator[dict]:
         yield row
 
 
-def _message(role: str, text: str, timestamp: object) -> dict:
-    """构造归档层约定的消息字段。两个客户端都没有 Antigravity 步骤编号。"""
-    return {
+def _message(role: str, text: str, timestamp: object, model: object = None) -> dict:
+    """构造聊天消息，保留助手实际使用的模型。两个客户端均没有 Antigravity 步骤编号。"""
+    message = {
         "role": role,
         "text": text,
         "created_at": timestamp if isinstance(timestamp, str) else None,
         "step_index": None,
     }
+    if role == "assistant" and (label := metadata_label(model, 100)):
+        message["model"] = label
+    return message
 
 
 class _LocalReader:
@@ -146,7 +150,7 @@ class _LocalReader:
             if _fingerprint(os.fstat(handle.fileno())) != fingerprint:
                 raise OSError("文件在打开时发生变化。")
             try:
-                identifier, messages = self._parse(handle, path, hint)
+                identifier, messages, project = self._parse(handle, path, hint)
             except _IncompleteLog as error:
                 # 旧正文和旧会话编号一起保留，避免换文件时把旧聊天写到新会话名下。
                 identifier = (previous.identifier if previous else None) or error.identifier or hint
@@ -155,7 +159,7 @@ class _LocalReader:
                     previous.transcript_mtime if previous else 0, True,
                 )
             else:
-                transcript = Transcript(messages, path.name) if identifier is not None else None
+                transcript = Transcript(messages, path.name, project=project) if identifier is not None else None
                 version = _FileVersion(fingerprint, identifier, transcript, attributes.st_mtime_ns)
 
             # 同时验证已打开的句柄和原路径，覆盖原地追加和原子替换两种写法。
@@ -187,9 +191,10 @@ class ClaudeReader(_LocalReader):
                 if path.suffix.lower() == ".jsonl" and (identifier := _identifier(path.stem)) is not None:
                     yield path, identifier
 
-    def _parse(self, handle: BinaryIO, path: Path, hint: str | None) -> tuple[str | None, list[dict]]:
+    def _parse(self, handle: BinaryIO, path: Path, hint: str | None) -> tuple[str | None, list[dict], str]:
         """按源文件顺序提取普通用户与助手文本，并按事件 UUID 去重。"""
         messages: dict[str, dict] = {}
+        project = ""
         for row in _jsonl(handle):
             role = row.get("type")
             if role not in ("user", "assistant") or any(row.get(flag) for flag in (
@@ -199,6 +204,7 @@ class ClaudeReader(_LocalReader):
             # 正常消息写有所属会话，匹配文件名后才读取，避免混入分支复制的其他日志。
             if _identifier(row.get("sessionId")) != hint:
                 continue
+            project = project or metadata_label(row.get("cwd"))
             message = row.get("message")
             if not isinstance(message, dict) or message.get("role") not in (None, role):
                 continue
@@ -216,8 +222,8 @@ class ClaudeReader(_LocalReader):
             text = "\n".join(parts)
             event_id = _identifier(row.get("uuid"))
             if event_id is not None and text.strip():
-                messages[event_id] = _message(role, text, row.get("timestamp"))
-        return hint, list(messages.values())
+                messages[event_id] = _message(role, text, row.get("timestamp"), message.get("model"))
+        return hint, list(messages.values()), project
 
 
 def _add_gemini_messages(records: object, messages: dict[str, dict]) -> None:
@@ -278,7 +284,7 @@ def _gemini_messages(records: dict[str, dict]) -> list[dict]:
         text = _gemini_text(display if display is not None else record.get("content"))
         if not text.strip() or (role == "user" and text.lstrip().startswith(("<session_context>", "<hook_context>"))):
             continue
-        messages.append(_message(role, text, record.get("timestamp")))
+        messages.append(_message(role, text, record.get("timestamp"), record.get("model")))
     return messages
 
 
@@ -295,7 +301,7 @@ class GeminiReader(_LocalReader):
                     # 常见文件名只有 UUID 的短前缀，完整编号从日志元数据取得。
                     yield path, _identifier(path.stem.removeprefix("session-"))
 
-    def _parse(self, handle: BinaryIO, path: Path, hint: str | None) -> tuple[str | None, list[dict]]:
+    def _parse(self, handle: BinaryIO, path: Path, hint: str | None) -> tuple[str | None, list[dict], str]:
         """读取 JSON 快照或重放 JSONL 记录，返回首条元数据中的稳定会话编号。"""
         if path.suffix.lower() == ".json":
             try:
@@ -306,12 +312,14 @@ class GeminiReader(_LocalReader):
                 raise _IncompleteLog(hint)
             identifier = _identifier(snapshot.get("sessionId"))
             if identifier is None or snapshot.get("kind") == "subagent":
-                return None, []
+                return None, [], ""
             messages: dict[str, dict] = {}
             _add_gemini_messages(snapshot["messages"], messages)
-            return identifier, _gemini_messages(messages)
+            project = metadata_label(snapshot.get("projectPath")) or metadata_label(snapshot.get("cwd"))
+            return identifier, _gemini_messages(messages), project
 
         identifier = None
+        project = ""
         records: dict[str, dict] = {}
         try:
             for row in _jsonl(handle):
@@ -328,8 +336,9 @@ class GeminiReader(_LocalReader):
                     _apply_gemini_patch(patch, records)
                 elif isinstance(metadata, dict):
                     if metadata.get("kind") == "subagent":
-                        return None, []
+                        return None, [], ""
                     identifier = identifier or _identifier(metadata.get("sessionId"))
+                    project = project or metadata_label(metadata.get("projectPath")) or metadata_label(metadata.get("cwd"))
                     if isinstance(metadata.get("messages"), list):
                         records.clear()
                         _add_gemini_messages(metadata["messages"], records)
@@ -337,11 +346,12 @@ class GeminiReader(_LocalReader):
                     records[row["id"]] = row
                 elif "sessionId" in row:
                     if row.get("kind") == "subagent":
-                        return None, []
+                        return None, [], ""
                     identifier = identifier or _identifier(row["sessionId"])
+                    project = project or metadata_label(row.get("projectPath")) or metadata_label(row.get("cwd"))
                     _add_gemini_messages(row.get("messages"), records)
         except _IncompleteLog as error:
             raise _IncompleteLog(identifier or hint) from error
         if identifier is None:
             raise _IncompleteLog(hint)
-        return identifier, _gemini_messages(records)
+        return identifier, _gemini_messages(records), project

@@ -12,6 +12,26 @@ from .source import normalize_account  # 项目账号校验函数，供界面与
 from .storage import ARCHIVE_NAME, SOURCE_LABELS, atomic_write  # 项目归档文件名、平台名和原子写入工具。
 
 
+def observed_sources(output: Path) -> set[str]:
+    """读后台最近一轮观测到的来源。旧版、单次扫描或损坏状态没有实时来源。"""
+    path = _state_directory(output) / "status.json"
+    if not path.is_file() or path.is_symlink() or path.is_junction():
+        return set()
+    with path.open("rb") as handle:
+        report = json.loads(handle.read(256 * 1024))
+    if not isinstance(report, dict) or report.get("watching") is not True:
+        return set()
+    observed = report.get("observed_sources", [])
+    return {name for name in observed if isinstance(name, str)} if isinstance(observed, list) else set()
+
+
+def sync_state(running: bool, has_archive: bool) -> str:
+    """根据当前写入状态及既有会话选择一种界面状态。"""
+    if running:
+        return "实时同步中"
+    return "已停止同步" if has_archive else "未同步"
+
+
 @dataclass(frozen=True)
 class SourceSummary:
     """一个平台的归档统计。空名称表示会话没有可用的账号标注。"""
@@ -82,17 +102,22 @@ class SourceInventory:
         self._text_signature: tuple[Path, int, int, int] | None = None
         self._text_counts: dict[str, list[tuple[str, int]]] = {}
 
-    def read(self, output: Path) -> tuple[SourceSummary, ...]:
-        """返回指定文件夹中已经写入消息的平台；手动标注保留独立含义。"""
-        state = _state_directory(output)
-        counts = self._database_counts(state / "archive.sqlite3")
-        if not counts:
-            counts = self._portable_counts(output)
-        manual = _manual_names(state / "accounts.json")
-        return tuple(
-            SourceSummary(source, tuple(accounts), tuple(manual.get(source, ())))
+    def read(self, output: Path | None, *, include_unaggregated: bool = False) -> tuple[SourceSummary, ...]:
+        """读取一次平台及账号统计，来源界面也可显示尚未归档消息的平台。"""
+        counts: dict[str, list[tuple[str, int]]] = {}
+        manual: dict[str, list[str]] = {}
+        if output:
+            state = _state_directory(output)
+            counts = self._database_counts(state / "archive.sqlite3") or self._portable_counts(output)
+            manual = _manual_names(state / "accounts.json")
+        summaries = {
+            source: SourceSummary(source, tuple(accounts), tuple(manual.get(source, ())))
             for source, accounts in sorted(counts.items(), key=lambda item: SOURCE_LABELS.get(item[0], item[0]).casefold())
-        )
+        }
+        if include_unaggregated:
+            for source in dict.fromkeys((*SOURCE_LABELS, *manual)):
+                summaries.setdefault(source, SourceSummary(source, (), tuple(manual.get(source, ()))))
+        return tuple(summaries.values())
 
     def _database_counts(self, path: Path) -> dict[str, list[tuple[str, int]]]:
         """仅聚合有正文的会话。没有账号表的旧数据库会被视为账号未知。"""
