@@ -64,7 +64,8 @@ class MemoryTests(unittest.TestCase):
         )
         self.assertEqual(versions["result"]["protocolVersion"], "2025-06-18")
         tools = listed["result"]["tools"]
-        self.assertEqual({tool["name"] for tool in tools}, {"shared_memory_status", "search_shared_memory"})
+        self.assertEqual({tool["name"] for tool in tools},
+                         {"shared_memory_status", "search_shared_memory", "shared_style_profile"})
         self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in tools))
         self.assertEqual(discovered["result"]["resultType"], "complete")
         self.assertEqual(discovered["result"]["supportedVersions"], ["2026-07-28"])
@@ -195,6 +196,15 @@ class MemoryTests(unittest.TestCase):
         self.assertFalse(reply["result"]["isError"])
         self.assertIn("单文件归档测试消息", reply["result"]["content"][0]["text"])
         self.assertFalse(self.db.parent.exists())
+
+    def test_style_is_recoverable_from_the_single_export_file(self) -> None:
+        """只带走合并备份时，MCP 仍能读取经过用户保存的风格。"""
+        self.output.mkdir()
+        with closing(ArchiveStore(self.output.parent / "sample.sqlite3")) as store:
+            store.export(self.output / "AI-ALL.txt", style="用中文，先给结论。\n| 保留符号和换行")
+        reply = self.exchange(rpc("tools/call", 1, name="shared_style_profile"))[0]
+        self.assertEqual(reply["result"]["content"][0]["text"], "用中文，先给结论。\n| 保留符号和换行")
+        self.assertFalse((self.output / "AI-STYLE.md").exists())
 
 
 if __name__ == "__main__":

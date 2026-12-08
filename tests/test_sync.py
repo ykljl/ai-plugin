@@ -77,6 +77,10 @@ class SyncTests(unittest.TestCase):
                     )
                     self.assertIn("归档结束 · 3 个会话，5 条文本消息", contents)
                     self.assertEqual(contents.count("Codex 原始消息"), 1)
+                    # 单独调整风格时无需等新聊天，后台应更新同一份可携带的备份。
+                    (output / "AI-STYLE.md").write_text("简洁、先给结论", encoding="utf-8")
+                    styled = self.wait_for_text(archive, ("简洁、先给结论", "Codex 新增回复"), worker)
+                    self.assertLess(styled.index("简洁、先给结论"), styled.index("聊天正文"))
                 finally:
                     stop.set()
                 self.assertEqual(worker.result(timeout=5), 0)

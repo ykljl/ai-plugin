@@ -18,6 +18,7 @@ from .archive_setup import LegacySyncActiveError, inspect_folder, prepare_confir
 from .mcp import serve  # 项目 MCP 服务，向其他 AI 提供只读的共享记忆搜索。
 from .setup_bridge import folder_setup_opener, mcp_client_config, register_desktop  # 项目桥接模块，提供设置入口和客户端配置。
 from .stdio import mcp_streams  # 项目 Windows 管道适配，将客户端提供的管道作为 UTF-8 流。
+from .style_profile import editable_style  # 项目风格档案模块，在选定目录打开偏好文件。
 from .win_worker import (  # 项目 Windows 模块，提供后台控制和登录任务配置。
     WorkerControl,
     application_directory,
@@ -129,6 +130,9 @@ class DesktopWindow:
         self.save_button.grid(row=0, column=3, padx=(8, 0))
         ttk.Button(panel, text="复制 MCP 配置", command=self.copy_mcp_config).grid(
             row=5, column=0, sticky="w", pady=(0, 10)
+        )
+        ttk.Button(panel, text="编辑风格档案", command=self.open_style).grid(
+            row=5, column=1, sticky="e", pady=(0, 10)
         )
         ttk.Label(panel, textvariable=self.status, wraplength=500).grid(row=6, column=0, columnspan=2, sticky="w")
         self.refresh()
@@ -318,6 +322,16 @@ class DesktopWindow:
                 os.startfile(target)
         except OSError as error:
             messagebox.showerror("打开失败", str(error), parent=self.root)
+
+    def open_style(self) -> None:
+        """打开共享目录内的风格文件，由用户编辑和确认其中的偏好。"""
+        if self.settings is None or self.switching:
+            messagebox.showinfo("风格档案", "请先确认共享文件夹。", parent=self.root)
+            return
+        try:
+            os.startfile(editable_style(self.settings.output))
+        except (OSError, ValueError) as error:
+            messagebox.showerror("打开风格档案失败", str(error), parent=self.root)
 
     def copy_mcp_config(self) -> None:
         """生成指向当前程序和配置的 JSON，供其他 AI 客户端粘贴。"""

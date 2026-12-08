@@ -11,6 +11,7 @@ build/
 *.spec
 .ai-plugin/
 AI-ALL.txt
+AI-STYLE.md
 *.sqlite3*
 *.log
 *.tmp

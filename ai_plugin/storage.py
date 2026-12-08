@@ -11,10 +11,10 @@ import sqlite3  # 标准库数据库模块，在本机按会话保存快照。
 from tempfile import NamedTemporaryFile  # 标准库临时文件工厂，生成独立的临时路径。
 
 from .source import Transcript  # 项目会话数据类型，各读取器返回同一种结构。
+from .style_profile import ARCHIVE_HEADER, STYLE_END, STYLE_START, read_style  # 项目风格档案及其便携格式。
 
 
 ARCHIVE_NAME = "AI-ALL.txt"
-ARCHIVE_HEADER = "AI-Plugin · AI 聊天合并归档（UTF-8）"
 SOURCE_LABELS = {
     "antigravity": "Google Antigravity",
     "antigravity-ide": "Google Antigravity IDE",
@@ -201,11 +201,11 @@ class ArchiveStore:
         ).fetchone()
         return row[0], row[1]
 
-    def export(self, path: Path) -> None:
-        """用当前数据库生成含目录和完整正文的单文件归档。"""
-        atomic_write(path, self._blocks())
+    def export(self, path: Path, *, style: str | None = None) -> None:
+        """生成含风格档案、目录和正文的单文件备份。"""
+        atomic_write(path, self._blocks(read_style(path.parent) if style is None else style))
 
-    def _blocks(self) -> Iterator[bytes]:
+    def _blocks(self, style: str) -> Iterator[bytes]:
         """依次生成目录、分会话正文和结束标记，避免一次载入全部历史正文。"""
         order = "ORDER BY latest DESC, source, conversation_id"
         catalog = list(self.connection.execute(
@@ -215,8 +215,13 @@ class ArchiveStore:
         total_messages = sum(row[3] for row in catalog)
         summary = f"{len(catalog)} 个会话，{total_messages} 条文本消息"
         labels = "、".join(f"{_label(source)} {count} 个" for source, count in sorted(totals.items()))
+        yield _encode(ARCHIVE_HEADER + "\n")
+        if style:
+            yield _encode(STYLE_START + "\n")
+            for line in style.split("\n"):
+                yield _encode(f"| {line}\n")
+            yield _encode(STYLE_END + "\n\n")
         lines = [
-            ARCHIVE_HEADER,
             f"本文件包含全部已同步的聊天正文。共 {summary}。",
             f"来源：{labels or '等待可读取的会话'}",
             "User 代表用户，Assistant 代表助手。以“| ”开头的行是历史对话原文。",

@@ -17,6 +17,7 @@ from .extra_sources import ClaudeReader, GeminiReader  # 项目连接器，读�
 from .inbox import InboxReader  # 项目连接器，接收其他软件写入的本地 JSON 快照。
 from .source import SourceReader, Transcript  # 项目连接器和公共会话数据类型。
 from .storage import ARCHIVE_HEADER, ARCHIVE_NAME, ArchiveStore, atomic_write  # 项目单文件存储模块。
+from .style_profile import read_embedded_style, read_style  # 项目风格读取模块，监测编辑并保留最近可用的档案。
 
 
 STATE_NAME = ".ai-plugin"
@@ -155,16 +156,29 @@ def run(
         needs_export = True
         previous: dict[tuple[str, str], Transcript] = {}
         status = None
+        try:
+            style = read_embedded_style(archive)
+        except (OSError, ValueError):
+            style = ""
         while stop_requested is None or not stop_requested():
             snapshots, pending = _gather(readers, inbox)
             changed = {key: value for key, value in snapshots.items() if previous.get(key) is not value}
             failure = None
             published = False
+            style_error = None
+            try:
+                latest_style = read_style(output)
+            except (OSError, ValueError) as error:
+                # 编辑中的文件暂不可读时，聊天同步继续使用最近的有效风格。
+                style_error = type(error).__name__
+            else:
+                needs_export = needs_export or latest_style != style
+                style = latest_style
             try:
                 needs_export = store.update(changed) or needs_export
                 previous = snapshots
                 if needs_export or not archive.is_file():
-                    store.export(archive)
+                    store.export(archive, style=style)
                     needs_export = False
                     published = True
             except (OSError, sqlite3.Error) as error:
@@ -177,6 +191,7 @@ def run(
                 "message_count": messages,
                 "pending_by_source": pending,
                 "export_error": failure,
+                "style_error": style_error,
             }
             if published or status != current or not (state / STATUS_NAME).is_file():
                 report = {**current, "updated_at_utc": datetime.now(UTC).isoformat()}
@@ -190,7 +205,7 @@ def run(
                     status = current
 
             if once:
-                return int(failure is not None or any(pending.values()))
+                return int(failure is not None or style_error is not None or any(pending.values()))
             time.sleep(INTERVAL_SECONDS)
     return 0
 

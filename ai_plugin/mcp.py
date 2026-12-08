@@ -11,6 +11,7 @@ from typing import TextIO  # 标准库类型，说明 MCP 的输入输出是文�
 
 from . import __version__  # 项目版本号，供 MCP 客户端显示连接到的服务版本。
 from .storage import timestamp  # 项目共用时间转换，把旧版归档的时间统一为 UTC。
+from .style_profile import read_style  # 项目风格读取模块，复用用户选定的共享目录。
 from .structured_settings import settings_capability, settings_result, settings_tools  # 项目插件详情页设置协议。
 
 
@@ -28,6 +29,12 @@ _MAX_SOURCE = 128
 _MAX_EXCERPT = 800
 _DB_SECONDS = 2.0
 _TOOLS = [
+    {
+        "name": "shared_style_profile",
+        "description": "读取用户保存的可迁移对话风格、语气和格式偏好。",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
     {
         "name": "shared_memory_status",
         "description": "查看共享会话是否可读，以及同步库的会话和消息数量，不读取消息正文。",
@@ -177,8 +184,13 @@ def _search(output: Path | None, query: str, limit: int, source: str) -> dict:
 
 
 def _tool(output: Path | None, name: str, args: dict) -> dict:
-    """校验用户工具参数，只允许执行已公布的两项只读操作。"""
+    """校验用户工具参数，只允许执行已公布的只读操作。"""
     try:
+        if name == "shared_style_profile":
+            if args:
+                return _content("读取对话风格不需要参数。", error=True)
+            profile = read_style(output) if output is not None else ""
+            return _content(profile if profile.strip() else "尚未填写个人风格档案。")
         if name == "shared_memory_status":
             if args:
                 return _content("查询状态不需要参数。", error=True)
@@ -262,7 +274,7 @@ def _request(
             return _error(identifier, -32602, "Invalid tool name or arguments")
         if open_setup is not None and any(tool["name"] == name for tool in setup_tools):
             result = settings_result(name, args, open_setup)
-        elif name in ("shared_memory_status", "search_shared_memory"):
+        elif name in ("shared_memory_status", "search_shared_memory", "shared_style_profile"):
             try:
                 # 设置窗口可能在连接保持期间切换文件夹。每次查询都重新读取已保存的配置。
                 selected = current_output() if current_output is not None else output
