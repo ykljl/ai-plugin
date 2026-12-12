@@ -3,6 +3,7 @@
 from contextlib import closing  # 标准库上下文工具，让测试数据库及时关闭。
 from pathlib import Path  # 标准库路径类型，在项目所在磁盘创建合成归档。
 from tempfile import TemporaryDirectory  # 标准库临时目录工具，自动清理合成内容。
+from unittest.mock import patch  # 标准库 unittest.mock 模块，用隔离目录代替本机真实项目库。
 import unittest  # 标准库单元测试框架。
 
 from ai_plugin.conversation_browser import ConversationBrowser  # 项目只读会话浏览器。
@@ -34,10 +35,12 @@ class PlatformCatalogTests(unittest.TestCase):
                 with store.connection:
                     store.connection.execute("UPDATE conversation_details SET title = '' WHERE source = 'antigravity'")
             save_chatgpt_projects(output, [{"id": "g-p-fixture", "name": "暂无会话的项目"}])
-            self.assertEqual(projects_for_platform(output, "chatgpt")[0].name, "暂无会话的项目")
+            with patch("ai_plugin.app.default_sources", return_value={"codex": output / "test-codex"}):
+                self.assertEqual(projects_for_platform(output, "chatgpt")[0].name, "暂无会话的项目")
             rows = {row.source: sum(count for _, count in row.accounts)
                     for row in SourceInventory().read(output, include_unaggregated=True)}
-            self.assertEqual((rows["antigravity"], rows["codex"], rows["chatgpt"]), (3, 1, 1))
+            self.assertEqual((rows["antigravity"], rows["chatgpt"]), (3, 2))
+            self.assertNotIn("codex", rows)
             self.assertNotIn("antigravity-cli", rows)
             self.assertNotIn("antigravity-ide", rows)
             browser = ConversationBrowser(output, "antigravity")
@@ -53,3 +56,8 @@ class PlatformCatalogTests(unittest.TestCase):
         self.assertEqual(conversation_title(original), original)
         self.assertEqual(conversation_title(original.encode("utf-8").decode("latin-1")), original)
         self.assertEqual(conversation_title("Résumé"), "Résumé")
+        # 中文按 GBK 误读后可能仍是汉字，不能仅靠“存在汉字”判断编码无误。
+        for title in ("你好", "测试", "聊天", "会话", "项目"):
+            self.assertEqual(conversation_title(title.encode("utf-8").decode("gbk")), title)
+        for original in ("项目开发 · UTF-8", "会话😀", "Résumé 中文", "文件�", "???"):
+            self.assertEqual(conversation_title(original), original)

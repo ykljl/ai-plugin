@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "memoryhub"
-version = "0.10.0"
+version = "0.12.0"
 description = "Windows 本地 AI 聊天同步与单文件归档"
 readme = "README.md"
 requires-python = "==3.13.17"

@@ -1,5 +1,18 @@
 # 更新日志
 
+## [0.12.0](https://github.com/ykljl/memoryhub/releases/tag/v0.12.0)
+
+- 支持在 Windows 面板预览并合并 ChatGPT 导出的单个会话文件或连续分片，按项目编号关联可见文字。
+- 新增「单次更新本机对话」，单向合并 Codex 和 Antigravity，保持后台停止。确认前可以取消，既有便携文本会先备份。
+- 处理 Windows 长路径、同路径多项目和部分可逆的 GBK 误读。Antigravity 两份日志都损坏时，用同会话步骤库核验可读行，并显示待核对提示。
+- 包含下列本机预览版的所有更改。
+
+## 0.11.0（本机预览，未单独发布）
+
+- 将 ChatGPT 和 Codex 放在同一个平台入口，区分会话来源。
+- 从 Codex 状态库补录原始标题和本机项目，保留独立的 ChatGPT 项目清单。
+- 将 Gemini 命令行采集入口统一显示为 Gemini。
+
 ## [0.10.0](https://github.com/ykljl/memoryhub/releases/tag/v0.10.0)
 
 - 按平台汇总 Antigravity 的桌面端、IDE 与命令行入口，ChatGPT 与 Codex 各自有一行。

@@ -15,9 +15,10 @@ from . import app  # 项目同步与索引入口。
 from .archive_setup import inspect_folder, prepare_confirmed  # 项目目录验证与已有归档合并入口。
 from .conversation_browser import ConversationBrowser  # 项目只读浏览接口。
 from .desktop import DesktopSettings, _load_settings, persist_desktop_settings  # 项目两套窗口共用的 Windows 设置。
+from .manual_import import ImportBatch, merge_once, preview  # 项目 manual_import 模块，预览并单次合并确认过的来源。
 from .project_catalog import projects_for_platform  # 项目目录读取器，提供尚未归档会话的项目。
 from .setup_bridge import mcp_client_config  # 项目 MCP 配置生成器。
-from .source_inventory import SourceInventory, observed_sources, set_manual_names, sync_state  # 项目平台和账号接口。
+from .source_inventory import SourceInventory, observed_sources, pending_counts, set_manual_names, sync_state  # 项目平台和账号接口。
 from .style_profile import editable_style  # 项目个人风格路径准备工具。
 from .win_worker import WorkerControl, application_directory, launch_command, set_login_startup  # 项目后台进程控制。
 
@@ -36,6 +37,7 @@ class PanelApi:
         self._window = None
         self._process: subprocess.Popen | None = None
         self._proposal: tuple[str, Path, bool] | None = None
+        self._batch: ImportBatch | None = None
 
     def _output(self) -> Path:
         """取得已保存的目录，尚未配置时给出可操作的提示。"""
@@ -62,15 +64,17 @@ class PanelApi:
             own_running = self._control.running()
             archive_running = bool(output and (own_running or app.archive_sync_running(output)))
             observed = observed_sources(output) if output and archive_running else set()
+            pending = pending_counts(output) if output else {}
             return {
                 "output": str(output) if output else "",
                 "login": bool(self._settings and self._settings.start_at_login),
                 "can_stop": own_running,
                 "starting": bool(self._process and not own_running),
+                "can_import": bool(output and not archive_running and not self._process),
                 "can_index": bool(output and not archive_running and (output / ".ai-plugin" / "archive.sqlite3").is_file()),
                 "has_archive": bool(output and (output / "AI-ALL.txt").is_file()),
                 "status": sync_state(archive_running, any(row.accounts for row in rows)),
-                "sources": [self._source_row(row, observed) for row in rows],
+                "sources": [dict(self._source_row(row, observed), pending=pending.get(row.source, 0)) for row in rows],
             }
 
     def _source_row(self, row, observed: set[str]) -> dict:
@@ -110,13 +114,44 @@ class PanelApi:
             rows = self._browser(source).messages(identifier, origin)
             return {"total": len(rows), "items": rows[offset:offset + 60]}
 
+    def _preview_import(self, mode: str) -> dict | None:
+        """通过本机目录选择器限定 ChatGPT 访问范围。临时凭据同时绑定输出和本次预览。"""
+        import webview  # 第三方 pywebview 包，提供 Windows 原生目录选择器。
+
+        output = self._output()
+        if self._control.running() or app.archive_sync_running(output):
+            raise ValueError("请先停止后台同步，再进行单次导入。")
+        export = None
+        if mode == "chatgpt":
+            paths = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+            if not paths:
+                return None
+            export = Path(paths[0])
+        batch = preview(output, export)
+        token = secrets.token_urlsafe(24)
+        self._batch = batch
+        self._proposal = token, output, False
+        origin = str(export) if export else "本机 Codex 和 Google Antigravity"
+        return {
+            "token": token, "path": f"{origin} → {output}", "title": "确认单向导入",
+            "prompt": batch.summary() + "备份已有归档并合并可见文字？重复消息将去重，后台同步保持停止。",
+        }
+
+    def cancel(self, token: str) -> None:
+        """用户取消时释放预览正文，同时作废本次凭据。"""
+        with self._lock:
+            if self._proposal and self._proposal[0] == token:
+                self._proposal = self._batch = None
+
     def propose(self, mode: str) -> dict | None:
         """使用系统文件夹选择器或已有路径检查归档，生成一次性确认信息。"""
         import webview  # 第三方 pywebview 包，用于打开原生文件夹选择器。
-        if mode not in ("select", "connect", "start"):
+        if mode not in ("select", "connect", "start", "chatgpt", "local"):
             raise ValueError("未知的文件夹操作。")
         with self._lock:
-            self._proposal = None
+            self._proposal = self._batch = None
+            if mode in ("chatgpt", "local"):
+                return self._preview_import(mode)
             current = self._settings.output if self._settings else None
             if mode == "start" and current:
                 output = current
@@ -172,6 +207,13 @@ class PanelApi:
                 raise ValueError("目录确认已过期，请重新选择。")
             _, output, start = self._proposal
             self._proposal = None
+            if self._batch is not None:
+                batch, self._batch = self._batch, None
+                if self._output() != output or self._control.running():
+                    raise ValueError("归档位置或同步状态已变更，请重新预览。")
+                conversations, messages = merge_once(output, batch)
+                self._browsers.clear()
+                return f"已合并，新增 {conversations} 个会话、{messages} 条消息。后台同步保持停止。"
             previous = self._settings
             if start and previous and previous.output == output and self._control.running():
                 return "此目录正在实时同步。"

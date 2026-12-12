@@ -8,7 +8,8 @@ import stat  # 标准库文件属性模块，阻止读取链接和重解析节�
 from .storage import ARCHIVE_NAME, timestamp  # 项目通用归档文件名和 UTC 时间规范。
 
 
-_MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
+# 多个原生导出合并后可能超过旧的 16 MiB 限制。为单文件恢复设置有界读取预算。
+_MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 _HEADER = "AI 聊天合并归档（UTF-8）\n"
 _BODY_START = "\n\n聊天正文\n"
 _SECTION = re.compile(r"\n={60}\n会话 ([0-9]+)\n\n")
@@ -74,7 +75,7 @@ def read_archive_bytes(output: Path) -> bytes:
     attributes = path.lstat()
     expected = _stamp(attributes)
     if attributes.st_size > _MAX_ARCHIVE_BYTES:
-        raise ValueError("旧版文本归档超过支持大小。")
+        raise ValueError("文本归档超过 256 MiB，请连接包含 SQLite 索引的完整归档。")
     with path.open("rb") as handle:
         if _stamp(os.fstat(handle.fileno())) != expected:
             raise OSError("旧版归档正在更新。")

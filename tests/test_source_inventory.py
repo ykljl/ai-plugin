@@ -78,7 +78,7 @@ class SourceInventoryTests(unittest.TestCase):
         browser = ConversationBrowser(self.output, "codex")
         self.assertEqual(browser.messages("older")[0]["text"], "旧会话")
         self.assertEqual(browser.sessions()[0].title, "旧会话")
-        self.assertEqual((platform.platform, platform.accounts), ("OpenAI Codex", (("", 1),)))
+        self.assertEqual((platform.platform, platform.accounts), ("ChatGPT / Codex", (("", 1),)))
         set_manual_names(self.output, "codex", "常用账号")
         db_path.unlink()
         portable, = self.inventory.read(self.output)

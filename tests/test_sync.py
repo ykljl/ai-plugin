@@ -94,7 +94,7 @@ class SyncTests(unittest.TestCase):
                     ag_session, = ConversationBrowser(output, "antigravity").sessions()
                     self.assertEqual((ag_session.project, ag_session.models), ("", ("antigravity-test",)))
                     self.assertTrue(archive_sync_running(output))
-                    self.assertIn("codex", observed_sources(output))
+                    self.assertIn("chatgpt", observed_sources(output))
                     self.assertEqual(sync_state(True, True), "实时同步中")
                 finally:
                     stop.set()

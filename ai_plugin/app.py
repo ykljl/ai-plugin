@@ -2,6 +2,7 @@
 
 from collections.abc import Callable  # 标准库可调用类型，用于桌面端请求后台停止。
 from contextlib import ExitStack, closing, contextmanager  # 标准库上下文工具，按顺序释放数据库和两代兼容锁。
+from dataclasses import replace  # 标准库 dataclasses 模块，保留聊天正文，仅补充元数据。
 from datetime import UTC, datetime  # 标准库时间类型，用于同步状态的更新时间。
 import errno  # 标准库错误编号，用于区分 Windows 共享锁被占用和其他读取错误。
 import json  # 标准库 JSON 模块，保存可供桌面界面读取的同步状态。
@@ -13,6 +14,8 @@ import sys  # 标准库运行时模块，向命令行报告启动错误。
 import time  # 标准库时间模块，控制连续检查间隔。
 
 from .archive_setup import legacy_writer_guard  # 项目兼容锁，阻止旧同步器与新版同时写同一份归档。
+from .chatgpt_export import ChatGPTReader  # 项目 chatgpt_export 模块，仅读取用户明确指定的导出目录。
+from .codex_index import codex_index  # 项目 Codex 原始标题和项目索引。
 from .codex_source import CodexReader  # 项目连接器，读取 Codex 的普通和压缩会话。
 from .extra_sources import ClaudeReader, GeminiReader  # 项目连接器，读取两种命令行 AI 的日志。
 from .inbox import InboxReader  # 项目连接器，接收其他软件写入的本地 JSON 快照。
@@ -111,7 +114,7 @@ def _prepare(output: Path) -> tuple[Path, Path]:
     return archive, state
 
 
-def _gather(readers: dict, inbox: InboxReader) -> tuple[dict[tuple[str, str], Transcript], dict[str, int]]:
+def _gather(readers: dict, inbox: InboxReader | None) -> tuple[dict[tuple[str, str], Transcript], dict[str, int]]:
     """扫描已启用的输入，将每份会话放在对应来源名下，返回本轮待处理数量。"""
     pending: dict[str, int] = {}
     snapshots: dict[tuple[str, str], Transcript] = {}
@@ -128,8 +131,20 @@ def _gather(readers: dict, inbox: InboxReader) -> tuple[dict[tuple[str, str], Tr
         else:
             records, incomplete = result
             pending[name] = len(incomplete)
-        snapshots.update({(name, identifier): transcript for identifier, transcript in records.items()})
+        if name == "codex":
+            index, _ = codex_index(reader.root)
+            for identifier, transcript in records.items():
+                title, project = index.get(identifier, ("", ""))
+                # 保留原日志已有的标题。SQLite 暂无该字段时，避免空字符串覆盖可读名称。
+                if title or project:
+                    transcript = replace(transcript, title=title or transcript.title, project=project or transcript.project)
+                snapshots[name, identifier] = transcript
+        else:
+            snapshots.update({(name, identifier): transcript for identifier, transcript in records.items()})
 
+    # 手动单次更新只合并预览中明确列出的来源，不顺带读取其他接入目录。
+    if inbox is None:
+        return snapshots, pending
     try:
         received, incomplete = inbox.scan()
         pending["inbox"] = len(incomplete)
@@ -159,6 +174,7 @@ def refresh_archive_index(output: Path, sources: dict[str, Path] | None = None) 
 def _make_readers(roots: dict[str, Path]) -> dict:
     """用同一来源映射创建同步和索引重建共用的读取器。"""
     factories = {
+        "chatgpt": ChatGPTReader,
         "codex": CodexReader,
         "antigravity": SourceReader,
         "antigravity-ide": SourceReader,
@@ -202,7 +218,8 @@ def run(
             style = ""
         while stop_requested is None or not stop_requested():
             snapshots, pending = _gather(readers, inbox)
-            changed = {key: value for key, value in snapshots.items() if previous.get(key) is not value}
+            # 索引可能构造等值的新对象。内容未变时跳过写入，避免每秒重建单文件。
+            changed = {key: value for key, value in snapshots.items() if previous.get(key) != value}
             failure = None
             published = False
             style_error = None

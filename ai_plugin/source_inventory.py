@@ -26,6 +26,25 @@ def observed_sources(output: Path) -> set[str]:
     return {platform_source(name) for name in observed if isinstance(name, str)} if isinstance(observed, list) else set()
 
 
+def pending_counts(output: Path) -> Counter:
+    """汇总最近一轮待核对的来源数量，无状态的旧版归档返回空统计。"""
+    counts = Counter()
+    path = _state_directory(output) / "status.json"
+    if path.is_symlink() or path.is_junction():
+        return counts
+    try:
+        with path.open("rb") as handle:
+            report = json.loads(handle.read(256 * 1024))
+        pending = report.get("pending_by_source") if isinstance(report, dict) else None
+        if isinstance(pending, dict):
+            for name, count in pending.items():
+                if type(count) is int and count > 0:
+                    counts[platform_source(name)] += count
+    except (OSError, ValueError, RecursionError):
+        pass
+    return counts
+
+
 def sync_state(running: bool, has_archive: bool) -> str:
     """根据当前写入状态及既有会话选择一种界面状态。"""
     if running:

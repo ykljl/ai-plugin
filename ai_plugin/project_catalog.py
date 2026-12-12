@@ -45,8 +45,23 @@ def save_chatgpt_projects(output: Path, records: list[dict]) -> int:
     return len(entries)
 
 
+def _saved_chatgpt_projects(path: Path) -> tuple[CatalogProject, ...]:
+    """只读限定大小的清单。旧文件损坏或被占用时，不阻止同一入口浏览 Codex 本地会话。"""
+    try:
+        if not path.is_file() or path.is_symlink() or path.is_junction():
+            return ()
+        with path.open("rb") as handle:
+            data = handle.read(1024 * 1024 + 1)
+        if len(data) > 1024 * 1024:
+            return ()
+        return _chatgpt_projects(json.loads(data))
+    except (OSError, ValueError, RecursionError):
+        # 这里只跳过本次读取，绝不以空清单覆盖已有项目文件。
+        return ()
+
+
 def projects_for_platform(output: Path, platform: str) -> tuple[CatalogProject, ...]:
-    """按所选平台读取项目清单；Antigravity 从本机配置读，ChatGPT 从已保存快照读。"""
+    """按平台读取 Antigravity 配置，或合并 ChatGPT 项目快照与 Codex 状态库目录。"""
     if platform == "antigravity":
         from .antigravity_index import configured_projects  # 项目 Antigravity 本地项目读取器。
         from .app import default_sources  # 项目默认来源，仅用于定位本机 Antigravity 配置。
@@ -54,12 +69,15 @@ def projects_for_platform(output: Path, platform: str) -> tuple[CatalogProject, 
         root = default_sources()["antigravity"]
         return tuple(CatalogProject(key, conversation_title(name)) for key, name in configured_projects(root).items())
     if platform == "chatgpt":
-        path = _state_directory(output) / "chatgpt-projects.json"
-        if not path.is_file() or path.is_symlink() or path.is_junction():
-            return ()
-        with path.open("rb") as handle:
-            data = handle.read(1024 * 1024 + 1)
-        if len(data) > 1024 * 1024:
-            raise ValueError("ChatGPT 项目清单过大。")
-        return _chatgpt_projects(json.loads(data))
+        from .app import default_sources  # 项目 app 模块，按当前 Windows 用户配置定位来源。
+        from .codex_index import codex_index  # 项目 codex_index 模块，获取与会话一致的项目键。
+
+        saved = _saved_chatgpt_projects(_state_directory(output) / "chatgpt-projects.json")
+        projects = {project.key: project for project in saved}
+        _, names = codex_index(default_sources()["codex"])
+        for key, name in names.items():
+            # 稳定编号相同则保留已确认的 ChatGPT 清单名称，只有名称相同则独立展示。
+            if key not in projects and (title := conversation_title(name)):
+                projects[key] = CatalogProject(key, title)
+        return tuple(projects.values())
     return ()

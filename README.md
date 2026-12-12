@@ -17,7 +17,7 @@ MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 ## 聊天记忆聚合来源
 
-主窗口列出内置和已接入的平台。Antigravity 的桌面、IDE 和命令行入口汇入一个平台。ChatGPT 与 OpenAI Codex 分别显示。「已聚合」表示共享目录已保存该平台的聊天。记忆同步状态分为「未同步」「实时同步中」「已停止同步」三种。后台正在读取的平台显示实时同步，先前保存的聊天在同步停止后仍可打开。仅用 MCP 读取记忆的客户端需另接入聊天写入，才会产生该平台的归档。
+主窗口列出内置和已接入的平台。Antigravity 的桌面、IDE 和命令行入口汇入一个平台。ChatGPT 和 Codex 共用一个平台入口，会话保留原始来源标识。Gemini CLI 的归档统一显示在 Gemini 下。「已聚合」表示共享目录已保存该平台的聊天。记忆同步状态分为「未同步」「实时同步中」「已停止同步」三种。后台正在读取的平台显示实时同步，先前保存的聊天在同步停止后仍可打开。仅用 MCP 读取记忆的客户端需另接入聊天写入，才会产生该平台的归档。
 
 点击「账号」格里的铅笔入口即可填写名称。按 Enter 或点击格外会保存并结束编辑，按 Esc 取消。多个账号以逗号分隔。连接器提供账号时，程序会自动显示。您手动填写的平台账号名称优先显示，会话原有的账号归属保持原样。账号字段保留在共享文件夹的 `.ai-plugin` 内。
 
@@ -26,6 +26,15 @@ MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 项目清单与聊天归档可独立显示。Antigravity 从本机项目配置读取项目，即使项目还没有本地聊天也会列出。ChatGPT 可读取共享目录中 `.ai-plugin/chatgpt-projects.json` 的项目清单快照，格式为 `[{"id":"g-p-example","name":"项目名"}]`。项目清单包含名称和编号。ChatGPT 的聊天如需显示，由导出或连接器另行归档。连接器在 `source: "chatgpt"` 的会话快照中提供 `project_id`，可按稳定编号映射到项目。
 
 现有 SQLite 归档和仅有 `AI-ALL.txt` 的目录都可以打开详情。选择已有目录后，可点击「更新归档索引」补录项目和模型。此按钮只扫描可读的本机来源并更新已归档会话的索引，聊天正文保持原样。同步进行时后台会更新索引。Antigravity 项目来自会话摘要中的工作区，模型来自日志中的模型步骤。
+
+## 保持后台停止，手动更新历史
+
+先在 Windows WebView2 面板选好共享文件夹。若后台正在运行，先点「停止同步」。下列操作都先显示来源、目的地和记录数量。确认后，已有的 `AI-ALL.txt` 会按内容摘要备份到共享目录的 `.ai-plugin/import-backups/`。取消不会写入归档。以上备份含私密正文，应与归档一同保护。
+
+- **导入 ChatGPT**　解压[从 ChatGPT 导出的数据](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data)，选择直接包含 `conversations.json` 或 `conversations-000.json` 等连续分片的文件夹。每次只放一份导出。程序按 `current_node` 沿父节点还原当前分支，只取可见的用户和助手文字。媒体文件、其他分支、工具事件和内部摘要跳过。单个文件上限 128 MiB，整批上限 512 MiB。后续网页聊天需要重新导出或接入快照。
+- **单次更新本机对话**　只读取 Codex 和 Google Antigravity 的本机来源，不改原软件日志，不开启定时任务。两份 Antigravity 日志都损坏时，仅读取能通过同一会话数据库中步骤、角色和文字核对的完整行，界面保留待核对提示。
+- **合并规则**　按来源和会话编号定位历史，同一会话按角色、UTC 秒、原文和出现次序去重。旧快照缺少的已归档消息会留下。两个不同编号的会话即使内容相似也保留。使用导出的稳定项目编号或明确的 Codex 工作区关联项目，找不到对应关系时保留原路径或显示「未识别项目」。
+- **携带索引**　单个 `AI-ALL.txt` 保存可读正文与风格。要完整迁移项目、账号别名、标题与模型索引，请停止同步后备份整个共享目录。单文件恢复的读取上限为 256 MiB。
 
 ## 备份与恢复个人风格
 
@@ -37,11 +46,11 @@ MemoryHub 由 Windows 同步程序和本地 MCP 读取服务组成。选择一�
 
 ## 在 AI 软件中接入共享记忆
 
-先打开 v0.10.0 或更新版 `MemoryHub.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
+先打开 v0.12.0 或更新版 `MemoryHub.exe` 一次，让插件找到本地程序。之后同一台 Windows 电脑上的客户端可以复用一个共享文件夹。读取服务由 AI 客户端按需启动，通过本地标准输入输出通信。同步程序可以独立在后台接收新记录。
 
 ### Codex 桌面客户端
 
-1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/memoryhub`，「Git 引用」填 `v0.10.0`，「稀疏路径」留空。
+1. 在「设置 → 插件 → 添加 → 添加插件市场」中，将「来源」填为 `ykljl/memoryhub`，「Git 引用」填 `v0.12.0`，「稀疏路径」留空。
 2. 安装或更新 **MemoryHub 共享记忆**。在插件详情页的「共享文件夹」区域点击「设置共享文件夹」，然后在 Windows 窗口里选择目录。支持这一功能的 Codex 客户端会显示原生按钮。 [结构化插件设置](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 3. 也可以开启插件安装后的设置引导，或在聊天中输入「打开共享文件夹设置」。在本机窗口确认后，再使用「在共享记忆里查我之前关于某个项目的记录」查询历史。
 
@@ -50,7 +59,7 @@ Codex CLI 也可以安装这个市场和插件。 [Codex 插件命令](https://l
 如果已经把 `ai-plugin` 市场固定到旧版，先移除原市场来源，再用新仓库地址添加。原市场和插件的内部标识仍是 `ai-plugin`，因此下方的安装标识与之前相同。
 
 ```powershell
-codex plugin marketplace add ykljl/memoryhub --ref v0.10.0
+codex plugin marketplace add ykljl/memoryhub --ref v0.12.0
 codex plugin add ai-plugin@ai-plugin
 ```
 
@@ -94,10 +103,11 @@ claude plugin install ai-plugin@ai-plugin
 
 | 来源 | 文件同步方式 |
 | --- | --- |
+| ChatGPT | 手动选择原生导出目录，或从连接器接收快照。 |
 | OpenAI Codex | 读取此 Windows 用户保存的普通及 Zstandard 压缩会话，包含已归档记录。 |
 | Google Antigravity | 读取桌面版、IDE 或 CLI 生成的聊天日志。 |
 | Claude Code | 读取本机主会话 JSONL，按文件事件顺序保留历史正文。 |
-| Gemini CLI | 读取本机常见的会话 JSON 和 JSONL，回放同一会话里的消息修改与撤回事件。 |
+| Gemini | 读取 Gemini CLI 的本机 JSON、JSONL 日志和外部快照。Gemini 网页聊天不会随命令行入口自动导入。 |
 | 其他 AI | 通过下述本机 JSON 入口接入。产生的快照写入后，程序自动合并。 |
 
 聊天自动采集依赖原应用可读取的日志或事件。加入本地 MCP 可查询共享记录。如果新 AI 也要写入记录，需要它提供受支持的日志格式，或由连接器把会话快照写入下述入口。
@@ -137,6 +147,8 @@ py -3.13 -B -m venv .venv
 ```
 
 按 `Ctrl+C` 停止命令行后台同步。将 `watch` 改为 `once` 可立即扫描一轮。命令行也可以通过 `--source 名称=路径` 选择特定来源，例如 `--source 'codex=D:\某个Codex数据目录'`。
+
+例如从已解压的 ChatGPT 文件夹更新一次，执行 `python -m ai_plugin once --output 'D:\AI-聊天归档' --source 'chatgpt=D:\导出\ChatGPT'`。命令行会直接写入指定的归档，使用前请备份。将 `once` 换成 `watch` 可检测本地导出文件的替换，程序不会登录云端账号。
 
 ## 发布 Windows 版本
 
@@ -182,6 +194,9 @@ dist/
 | `ai_plugin/app.py` | 注册兼容来源，控制增量扫描和本机状态。 |
 | `ai_plugin/source.py`、`ai_plugin/codex_source.py` | 读取 Antigravity 和 Codex 的文本记录。 |
 | `ai_plugin/extra_sources.py` | 读取 Claude Code 与 Gemini CLI。 |
+| `ai_plugin/chatgpt_export.py`、`ai_plugin/manual_import.py` | 校验分片与会话树，预览、备份、单向合并。 |
+| `ai_plugin/codex_index.py`、`ai_plugin/project_catalog.py` | 读取原始标题、稳定编号和工作区目录，合并项目清单。 |
+| `ai_plugin/antigravity_recovery.py` | 仅在双日志损坏时核对已有可读行。 |
 | `ai_plugin/inbox.py` | 校验其他工具交给它的 JSON 快照。 |
 | `ai_plugin/storage.py` | 通过 SQLite 保存会话，再原子替换 `AI-ALL.txt`。 |
 | `ai_plugin/mcp.py`、`ai_plugin/stdio.py` | 响应本地 MCP 请求，读取实时归档并返回相关片段。 |

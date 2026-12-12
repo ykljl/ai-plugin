@@ -44,16 +44,21 @@ def conversation_title(value: object) -> str:
         return ""
     # 修复前保留 Latin-1 的字节映射，一些 UTF-8 中文会落在 C1 控制字符区间。
     text = value[:4096]
-    # 只有逐字可逆且还原结果确实包含中日韩字符时才改写，避免误伤普通拉丁语标题。
-    if not any(0x3400 <= ord(char) <= 0x9FFF for char in text):
-        for encoding in ("latin-1", "cp1252"):
-            try:
-                decoded = text.encode(encoding).decode("utf-8")
-            except UnicodeError:
+    # GBK 误读后的文本往往也含汉字。要求存在常见误码特征、严格往返一致，
+    # 同时还原出多个汉字；无法恢复的替换字符和问号不做猜测。
+    for encoding in ("latin-1", "cp1252", "gbk"):
+        if encoding == "gbk" and not any(char in text for char in "娴嬭浣犲鑱婂浼氳椤圭鏂囦涓鏍囬涔辩鐨鎴鍙鈥"):
+            continue
+        try:
+            decoded = text.encode(encoding).decode("utf-8")
+            if decoded.encode("utf-8").decode(encoding) != text:
                 continue
-            if any(0x3400 <= ord(char) <= 0x9FFF for char in decoded):
-                text = decoded
-                break
+        except UnicodeError:
+            continue
+        minimum = 2 if encoding == "gbk" else 1
+        if sum(0x3400 <= ord(char) <= 0x9FFF for char in decoded) >= minimum:
+            text = decoded
+            break
     return normalize("NFC", metadata_label(text, 120))
 
 
@@ -80,6 +85,15 @@ class _Snapshot:
 
 class _IncompleteFile(Exception):
     """文件尚未写完或读到时正被替换，延后到下一轮重试。"""
+
+
+class _DamagedRecord(_IncompleteFile):
+    """已完整换行的一条 JSON 记录损坏，携带读取前的指纹，不能与文件写入中混淆。"""
+
+    def __init__(self, fingerprint: tuple[int, int, int, int]) -> None:
+        """记录遇到坏行的文件版本，以便下次扫描跳过未变化的大文件。"""
+        super().__init__()
+        self.fingerprint = fingerprint
 
 
 def _fingerprint(attributes: os.stat_result) -> tuple[int, int, int, int]:
@@ -158,9 +172,13 @@ class SourceReader:
         self.root = root.expanduser()
         self._cache: dict[Path, _Snapshot] = {}
         self._enriched: dict[str, tuple[Transcript, str, str, Transcript]] = {}
+        self._damaged: dict[Path, tuple[int, int, int, int]] = {}
+        self._recoveries = {}
 
     def scan(self) -> tuple[dict[str, Transcript], list[str], list[str]]:
         """返回可导出的会话、缺少聊天记录的数据库编号、需要重试的会话编号。"""
+        from .antigravity_recovery import PartialRecovery  # 项目损坏日志核验器，在源类型加载后再导入。
+
         transcripts: dict[str, Transcript] = {}
         pending: set[str] = set()
         missing: set[str] = set()
@@ -175,6 +193,7 @@ class SourceReader:
         # 摘要数据库可在聊天日志不变时更新项目或标题，两类元数据独立扫描。
         details = read_antigravity_details(self.root)
         enriched = {}
+        recoveries = {}
         current_paths: set[Path] = set()
         seen: set[str] = set()
         for directory in sorted(directories):
@@ -197,10 +216,21 @@ class SourceReader:
             # 完整版优先。只有普通版本明确记录了更靠后的步骤，才临时选用它。
             current: _Snapshot | None = None
             unstable_paths: list[Path] = []
+            damaged = {}
             for name in (_FULL_NAME, _REGULAR_NAME):
                 path = log_dir / name
                 try:
+                    # 只有同一文件版本仍有坏行时才跳过重复解析。客户端重写后自动恢复正常读取。
+                    failed = self._damaged.get(path)
+                    if failed is not None and path.is_file() and _fingerprint(path.lstat()) == failed:
+                        raise _DamagedRecord(failed)
+                    self._damaged.pop(path, None)
                     snapshot = self._read_snapshot(path)
+                except _DamagedRecord as error:
+                    self._damaged[path] = damaged[path] = error.fingerprint
+                    current_paths.add(path)
+                    unstable_paths.append(path)
+                    continue
                 except (OSError, _IncompleteFile):
                     current_paths.add(path)
                     unstable_paths.append(path)
@@ -223,8 +253,13 @@ class SourceReader:
                         current = None
                     elif _has_more_progress(previous, current):
                         current = None
-            if current is not None:
-                raw = current.transcript
+            raw = current.transcript if current is not None else None
+            if len(damaged) == 2 and identifier in known_ids:
+                # 既没有可读副本，也不是尾行未写完，才按步骤验证。保留 pending，不能将部分恢复视为完整。
+                recovery = self._recoveries.get(identifier) or PartialRecovery()
+                recoveries[identifier] = recovery
+                raw = recovery.read(self.root, identifier, log_dir, damaged)
+            if raw is not None:
                 workspace, title = details.get(identifier, ("", ""))
                 workspace = metadata_label(workspace) or raw.project
                 title = conversation_title(title)
@@ -241,6 +276,8 @@ class SourceReader:
         # 数据库可能先于 JSONL 文件出现；列出这类会话以区分同步覆盖率。
         missing.update(known_ids - seen)
         self._cache = {path: entry for path, entry in self._cache.items() if path in current_paths}
+        self._damaged = {path: entry for path, entry in self._damaged.items() if path in current_paths}
+        self._recoveries = recoveries
         self._enriched = enriched
         return transcripts, sorted(missing), sorted(pending)
 
@@ -302,9 +339,9 @@ class SourceReader:
                     encoding = "utf-8-sig" if line_number == 0 else "utf-8"
                     record = json.loads(line.decode(encoding))
                 except (ValueError, RecursionError) as error:
-                    raise _IncompleteFile from error
+                    raise _DamagedRecord(fingerprint) from error
                 if not isinstance(record, dict):
-                    raise _IncompleteFile
+                    raise _DamagedRecord(fingerprint)
                 found_record = True
                 # 只采用日志明确提供的项目路径或名称。没有项目元数据时保留空值。
                 if not project:

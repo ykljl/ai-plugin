@@ -16,6 +16,7 @@ from .style_profile import ARCHIVE_HEADER, STYLE_END, STYLE_START, read_style  #
 
 ARCHIVE_NAME = "AI-ALL.txt"
 SOURCE_LABELS = {
+    "chatgpt": "ChatGPT",
     "antigravity": "Google Antigravity",
     "antigravity-ide": "Google Antigravity IDE",
     "antigravity-cli": "Google Antigravity CLI",
@@ -109,6 +110,8 @@ class ArchiveStore:
             raise OSError("归档数据库必须是普通文件。")
         self.connection = sqlite3.connect(path, timeout=1)
         try:
+            # 数据库可能来自用户带来的共享归档，禁止其架构调用不受信任的函数。
+            self.connection.execute("PRAGMA trusted_schema = OFF")
             self.connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS conversations (
@@ -170,7 +173,10 @@ class ArchiveStore:
         # SQLite 事务让本轮快照一起提交。相同消息无需重复写入。
         with self.connection:
             for key, transcript in snapshots.items():
-                history = self._saved_messages("imported_history", key)
+                # 原生导出、轮转的日志或校验恢复的片段可能比归档短。按角色、时间、
+                # 原文和出现次序合并，保留已有历史。其他连接器仍遵循各自的撤回语义。
+                keep_history = key[0] in ("chatgpt", "codex", "antigravity", "antigravity-ide", "antigravity-cli")
+                history = self._saved_messages("conversations" if keep_history else "imported_history", key)
                 messages = _merge_messages(history, transcript.messages) if history else transcript.messages
                 self._save_conversation(key, messages)
                 self._save_details(key, messages, transcript)

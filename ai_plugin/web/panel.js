@@ -41,7 +41,7 @@ function applyControls() {
   const available = {
     choose: true, start: !data?.can_stop && !data?.starting, stop: data?.can_stop || data?.starting,
     connect: true, index: data?.can_index, archive: data?.has_archive,
-    style: ready, mcp: ready, login: !data?.can_stop,
+    style: ready, mcp: ready, login: !data?.can_stop, local: data?.can_import, chatgpt: data?.can_import,
   };
   for (const [key, active] of Object.entries(available)) byId(key).disabled = blocked || !active;
 }
@@ -93,6 +93,12 @@ function renderSources(sources, configured) {
     platform.addEventListener("click", () => openPlatform(source));
     const platformCell = make("td");
     platformCell.append(platform);
+    if (source.id === "chatgpt") {
+      platformCell.append(make("div", "ChatGPT 读取导出文件 · Codex 读取本机日志", "muted"));
+    }
+    if (source.id === "gemini-cli" && !source.count) {
+      platformCell.append(make("div", "尚未读取到本机记录", "muted"));
+    }
 
     const accountCell = make("td");
     const field = make("button", "", "account-field");
@@ -105,6 +111,11 @@ function renderSources(sources, configured) {
 
     const aggregate = make("td");
     aggregate.append(badge(source.count ? "已聚合" : "未聚合", source.count ? "archived" : ""));
+    if (source.pending) {
+      const warning = make("div", source.pending + " 个会话待核对", "muted");
+      warning.title = "有源文件不完整或暂时无法读取，已归档的历史仍保留。";
+      aggregate.append(warning);
+    }
     const sync = make("td");
     sync.append(badge(source.sync, source.sync === "实时同步中" ? "live" : ""));
     row.append(platformCell, accountCell, make("td", source.count), aggregate, sync);
@@ -210,13 +221,18 @@ function renderProjects() {
   const counts = new Map(view.catalog.map(project => [project.key, 0]));
   for (const session of view.sessions) counts.set(session.project, (counts.get(session.project) || 0) + session.count);
   const total = view.sessions.reduce((sum, session) => sum + session.count, 0);
+  // 给合并平台保留来源明细，防止把本机 Codex 的同步理解成在线账号已接入。
+  const codex = view.sessions.filter(row => isCodex(row)).length;
+  byId("source-summary").textContent = view.platform.id === "chatgpt"
+    ? `ChatGPT ${view.sessions.length - codex} 个会话 · Codex ${codex} 个会话`
+    : `${view.sessions.length} 个会话 · ${total} 条消息`;
   const entries = [[null, total], ...[...counts].sort((a, b) => b[1] - a[1]
     || (names.get(a[0]) || a[0]).localeCompare(names.get(b[0]) || b[0], "zh-CN"))];
   const rows = entries.map(([project, count]) => {
     const button = make("button", "", "project-link");
     const fallback = project === null ? "全部项目" : project === "" ? "未识别项目"
       : project.split(" | ").map(path => path.split(/[\\\\/]/).filter(Boolean).at(-1) || path).join("、");
-    const stableKey = project?.startsWith("@antigravity/") || project?.startsWith("@chatgpt/");
+    const stableKey = project?.startsWith("@antigravity/") || project?.startsWith("@chatgpt/") || project?.startsWith("@codex/");
     const name = names.get(project) || (stableKey ? "未命名项目" : fallback);
     button.title = name;
     button.setAttribute("aria-pressed", String(view.project === project));
@@ -229,12 +245,17 @@ function renderProjects() {
     return button;
   });
   byId("projects").replaceChildren(...rows);
-  byId("project-count").textContent = counts.size ? counts.size + " 个项目 · 按消息数排行" : "按消息数排行";
+  const projectCount = counts.size - Number(counts.has(""));
+  byId("project-count").textContent = projectCount ? projectCount + " 个项目 · 按消息数排行" : "按消息数排行";
 }
 function setOptions(select, options) {
   const previous = select.value;
   select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
   if (options.some(([value]) => value === previous)) select.value = previous;
+}
+// 兼容本机日志和外部接入两种来源编号。
+function isCodex(row) {
+  return ["codex", "inbox:codex"].includes(row.source);
 }
 function renderSessions() {
   const local = view.sessions.filter(row => view.project === null || view.project === row.project);
@@ -255,7 +276,8 @@ function renderSessions() {
     const tr = make("tr");
     tr.dataset.identifier = sessionKey(session);
     const title = make("td");
-    const open = make("button", session.title || "未命名会话", "chat-link");
+    const origin = view.platform.id === "chatgpt" ? (isCodex(session) ? "Codex · " : "ChatGPT · ") : "";
+    const open = make("button", origin + (session.title || "未命名会话"), "chat-link");
     open.title = open.textContent;
     open.addEventListener("click", () => selectSession(session));
     title.append(open);
@@ -269,11 +291,16 @@ function renderSessions() {
   empty.hidden = Boolean(rows.length);
   empty.textContent = view.project !== null && !local.length ? "此项目暂无本地归档聊天。"
     : view.sessions.length ? "当前筛选下没有会话。"
+      : view.platform.id === "gemini-cli" ? "未发现 Gemini 本机命令行日志或接入快照。网页聊天不会自动写入本机。"
+      : view.platform.id === "chatgpt" ? "可返回首页导入 ChatGPT 导出文件，或单次更新本机 Codex 聊天。"
       : "此平台暂无本地归档聊天。";
   const selection = filtered.find(item => sessionKey(item) === sessionKey(view.session)) || filtered[0];
   if (sessionKey(selection) !== sessionKey(view.session) || selection?.count !== view.session?.count || !selection) {
     selectSession(selection || null);
   } else {
+    // 只改索引时保留当前滚动位置，同时刷新右侧的原标题。
+    view.session = selection;
+    byId("chat-title").textContent = selection.title || "未命名会话";
     markSelected();
   }
 }
@@ -324,12 +351,14 @@ async function propose(mode) {
     const proposal = await window.pywebview.api.propose(mode);
     if (!proposal) return;
     const dialog = byId("confirm");
+    byId("confirm-heading").textContent = proposal.title || "确认共享文件夹";
     byId("confirm-path").textContent = proposal.path;
     byId("confirm-text").textContent = proposal.prompt;
     dialog.returnValue = "";
     dialog.showModal();
     const result = await new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), {once: true}));
     if (result === "ok") notice(await window.pywebview.api.confirm(proposal.token, byId("login").checked));
+    else await window.pywebview.api.cancel(proposal.token);
   });
 }
 async function copyText(text) {
@@ -341,7 +370,7 @@ async function copyText(text) {
   input.remove();
   if (!ok) await navigator.clipboard.writeText(text);
 }
-for (const [button, mode] of [["choose", "select"], ["start", "start"], ["connect", "connect"]]) {
+for (const [button, mode] of [["choose", "select"], ["start", "start"], ["connect", "connect"], ["local", "local"], ["chatgpt", "chatgpt"]]) {
   byId(button).addEventListener("click", () => propose(mode));
 }
 for (const name of ["stop", "index", "archive", "style", "mcp"]) {

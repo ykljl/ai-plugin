@@ -5,11 +5,11 @@ import re  # 标准库正则模块，用于校验 ChatGPT 的稳定项目编号�
 PLATFORM_SOURCES = {
     "antigravity": ("antigravity", "antigravity-ide", "antigravity-cli",
                     "inbox:antigravity", "inbox:antigravity-ide", "inbox:antigravity-cli"),
-    "chatgpt": ("chatgpt", "inbox:chatgpt"),
-    "codex": ("codex", "inbox:codex"),
+    "chatgpt": ("chatgpt", "inbox:chatgpt", "codex", "inbox:codex"),
+    "gemini-cli": ("gemini-cli", "inbox:gemini-cli", "inbox:gemini"),
 }
 _PLATFORM_BY_SOURCE = {source: platform for platform, sources in PLATFORM_SOURCES.items() for source in sources}
-PLATFORM_LABELS = {"antigravity": "Google Antigravity", "chatgpt": "ChatGPT", "codex": "OpenAI Codex"}
+PLATFORM_LABELS = {"antigravity": "Google Antigravity", "chatgpt": "ChatGPT / Codex", "gemini-cli": "Gemini"}
 
 
 def platform_source(source: str) -> str:
